@@ -23,11 +23,11 @@ function getProductByBarcode(barcode) {
             LEFT JOIN inventory_transactions it
                 ON it.product_id = p.id
 
-            WHERE p.barcode = ?
+            WHERE TRIM(CAST(p.barcode AS TEXT)) = ?
 
             GROUP BY p.id
             `,
-            [barcode],
+            [String(barcode ?? "").trim()],
             (err, row) => {
 
                 if (err)
