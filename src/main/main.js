@@ -12,6 +12,36 @@ const {
 
 } = require("electron");
 
+const path = require("path");
+const fs = require("fs");
+
+function configureQualificationUserData() {
+    const qualificationMode = process.env.KLBS_QUALIFICATION_PROFILE;
+    const requestedPath = process.env.KLBS_QUALIFICATION_USER_DATA_PATH;
+    if (qualificationMode === undefined && requestedPath === undefined) return;
+
+    if (qualificationMode !== "1" || !app.isPackaged ||
+        typeof requestedPath !== "string" || !requestedPath.trim() ||
+        !path.isAbsolute(requestedPath)) {
+        throw new Error("The KLBS qualification profile settings are incomplete or invalid.");
+    }
+
+    const profilePath = path.resolve(requestedPath);
+    const expectedParts = ["dev-data", "klbs-3.0.0", "qualification-profile"];
+    let currentPath = profilePath;
+    for (let index = expectedParts.length - 1; index >= 0; index -= 1) {
+        if (path.basename(currentPath).toLowerCase() !== expectedParts[index]) {
+            throw new Error("The KLBS qualification profile must be under dev-data\\klbs-3.0.0\\qualification-profile.");
+        }
+        currentPath = path.dirname(currentPath);
+    }
+
+    fs.mkdirSync(profilePath, { recursive: true });
+    app.setPath("userData", profilePath);
+}
+
+configureQualificationUserData();
+
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
 if (!hasSingleInstanceLock) {
@@ -86,7 +116,6 @@ app.on("second-instance", () => {
     }
 });
 
-const path = require("path");
 const { calculateStartupSplashBounds } = require("./startupSplashGeometry");
 const {
     isDevelopmentBusinessDayGateBypassEnabled,
@@ -104,7 +133,6 @@ if (!app.isPackaged) {
     });
 }
 
-const fs = require("fs");
 const os = require("os");
 const technicalLogger = require("../services/technicalLogger");
 const { readAuthoritativeEula } = require("../services/eulaService");
