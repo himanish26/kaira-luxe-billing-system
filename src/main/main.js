@@ -27,16 +27,34 @@ function configureQualificationUserData() {
     }
 
     const profilePath = path.resolve(requestedPath);
-    const expectedParts = ["dev-data", "klbs-3.0.0", "qualification-profile"];
-    let currentPath = profilePath;
-    for (let index = expectedParts.length - 1; index >= 0; index -= 1) {
-        if (path.basename(currentPath).toLowerCase() !== expectedParts[index]) {
-            throw new Error("The KLBS qualification profile must be under dev-data\\klbs-3.0.0\\qualification-profile.");
-        }
-        currentPath = path.dirname(currentPath);
+    const expectedProfilePath = path.resolve(
+        path.dirname(process.execPath),
+        "..",
+        "..",
+        "dev-data",
+        "klbs-3.0.0",
+        "qualification-profile"
+    );
+    const normalizePath = value => process.platform === "win32"
+        ? path.resolve(value).toLowerCase()
+        : path.resolve(value);
+    if (normalizePath(profilePath) !== normalizePath(expectedProfilePath)) {
+        throw new Error("The KLBS qualification profile must be inside this Windows qualification project.");
     }
 
     fs.mkdirSync(profilePath, { recursive: true });
+    const projectRoot = fs.realpathSync(path.resolve(path.dirname(process.execPath), "..", ".."));
+    const canonicalProfilePath = fs.realpathSync(profilePath);
+    const canonicalExpectedPath = path.resolve(
+        projectRoot,
+        "dev-data",
+        "klbs-3.0.0",
+        "qualification-profile"
+    );
+    if (normalizePath(canonicalProfilePath) !== normalizePath(canonicalExpectedPath)) {
+        throw new Error("The KLBS qualification profile resolves outside this Windows qualification project.");
+    }
+
     app.setPath("userData", profilePath);
 }
 
