@@ -98,7 +98,9 @@
     function open(entry, options = {}) {
         if (active && active !== entry) finishClose(active);
         if (active === entry && !entry.closing) {
-            entry.panel = getPanel(entry) || entry.panel;
+            const panel = getPanel(entry) || entry.panel;
+            if (panel !== entry.panel) entry.overlayEdited = false;
+            entry.panel = panel;
             const labelledBy = typeof entry.config.labelledBy === "function" ? entry.config.labelledBy() : entry.config.labelledBy;
             if (labelledBy) entry.root.setAttribute("aria-labelledby", labelledBy);
             entry.config.onRefresh?.();
@@ -117,6 +119,7 @@
         entry.panel = getPanel(entry);
         if (!entry.panel) return false;
         if (!reopening) {
+            entry.overlayEdited = false;
             entry.priorRootHidden = entry.root.hidden;
             entry.priorRootDisplay = entry.root.style.display;
         }
@@ -160,12 +163,35 @@
             refresh: options => open(entry, { ...options, opener: entry.opener }),
             isOpen: () => active === entry && !entry.closing,
             isClosing: () => active === entry && entry.closing,
+            markEdited: () => { entry.overlayEdited = true; },
+            markClean: () => { entry.overlayEdited = false; },
+            setSaving: saving => { entry.saving = saving; },
             getRoot: () => entry.root
         };
         entry.handle = handle;
         for (const button of config.exitButtons || []) button.addEventListener("click", () => config.onExit ? config.onExit() : close(entry));
-        entry.root.addEventListener("mousedown", event => {
-            if (event.target === entry.root && config.closeOnOverlay) (config.onExit ? config.onExit() : close(entry));
+        if (config.protectOverlayEdits) {
+            const markFieldEdited = event => {
+                if (entry.panel?.contains(event.target) && event.target.matches("input, textarea, select")) handle.markEdited();
+            };
+            entry.root.addEventListener("input", markFieldEdited);
+            entry.root.addEventListener("change", markFieldEdited);
+        }
+        let pressedOverlay = false;
+        entry.root.addEventListener("pointerdown", event => {
+            pressedOverlay = active === entry && event.button === 0 && event.target === entry.root;
+        });
+        entry.root.addEventListener("pointercancel", () => { pressedOverlay = false; });
+        entry.root.addEventListener("click", event => {
+            const outsideClick = pressedOverlay && event.target === entry.root;
+            pressedOverlay = false;
+            if (!outsideClick || active !== entry) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (entry.closing || entry.saving || config.isNestedModalOpen?.() ||
+                (config.protectOverlayEdits && entry.overlayEdited)) return;
+            if (config.onExit) config.onExit();
+            else close(entry);
         });
         return handle;
     }

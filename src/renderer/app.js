@@ -1508,11 +1508,14 @@ function openPinManagementDrawer(session, opener) {
     };
     const close = async () => {
         if (drawer.isClosing() || closeStarted) return;
+        closeStarted = true;
         if (isDirty()) {
             const confirmed = await showNativeConfirm("Discard unsaved PIN permission changes?", overlay.querySelector("#pinManagementExit"));
-            if (!confirmed) return;
+            if (!confirmed) {
+                closeStarted = false;
+                return;
+            }
         }
-        closeStarted = true;
         await invalidateSession();
         drawer.close();
     };
@@ -1552,10 +1555,11 @@ function openPinManagementDrawer(session, opener) {
         updateSaveAvailability();
     };
     overlay.querySelector("#pinManagementSave").onclick = async () => {
-        if (!(await recordActivity())) { message(authorizationExpiredMessage); return; }
         const button = overlay.querySelector("#pinManagementSave");
         button.disabled = true;
+        drawer.setSaving(true);
         try {
+            if (!(await recordActivity())) { message(authorizationExpiredMessage); return; }
             const proposed = readDraft();
             const result = await window.electronAPI.administratorSecurity.savePinPermissions(session.sessionToken, proposed);
             savedManagerDraft = managerDraftFromPermissions(result.permissions);
@@ -1568,13 +1572,14 @@ function openPinManagementDrawer(session, opener) {
         } catch (error) {
             if (!(await handleExpiredAction(error))) message("Unable to save PIN permissions.");
         }
-        finally { updateSaveAvailability(); }
+        finally { drawer.setSaving(false); updateSaveAvailability(); }
     };
     overlay.querySelector("#pinManagementDefaults").onclick = async () => {
         if (!(await recordActivity())) { message(authorizationExpiredMessage); return; }
         const confirmed = await showNativeConfirm("Restore the approved default PIN permission matrix? Administrator, Manager, and Master credentials will not change.", overlay.querySelector("#pinManagementDefaults"));
         if (!confirmed) { await recordActivity(); return; }
         if (!(await recordActivity())) { message(authorizationExpiredMessage); return; }
+        drawer.setSaving(true);
         try {
             const result = await window.electronAPI.administratorSecurity.restoreDefaultPinPermissions(session.sessionToken);
             for (const [key] of visibleRows) for (const role of ["administrator","manager"]) {
@@ -1590,7 +1595,7 @@ function openPinManagementDrawer(session, opener) {
             updateSaveAvailability();
         } catch (error) {
             if (!(await handleExpiredAction(error))) message("Unable to restore default permissions.");
-        }
+        } finally { drawer.setSaving(false); }
     };
     updateSaveAvailability();
     pageScrollRoot.classList.add("pin-management-scroll-locked");
@@ -5942,7 +5947,7 @@ function chooseDynamicReturnCostLayers(options, quantity, productName) {
         const overlay=document.createElement("div");overlay.className="klbs-drawer-overlay dynamic-mrp-overlay";
         overlay.innerHTML=`<section class="klbs-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="dynamicReturnCostTitle" tabindex="-1"><header class="klbs-drawer-header"><h2 id="dynamicReturnCostTitle" class="klbs-drawer-title">SELECT RETURN COST</h2><button type="button" class="klbs-drawer-exit" data-close>EXIT</button></header><div class="klbs-drawer-body"><p>${escapeHtml(productName||options.barcode)} · returning ${Number(quantity)} unit(s)</p><p>Manager: choose which invoice cost layer(s) to put back into stock.</p><div data-layers>${options.options.map(row=>`<label class="dynamic-return-cost-row"><span>Invoice cost: ${row.costBasisStatus==="CAPTURED"?`₹${(Number(row.unitCostPaise)/100).toFixed(2)}`:"Unknown"} · ${Number(row.availableQuantity)} returnable</span><input type="number" min="0" max="${Number(row.availableQuantity)}" step="1" value="0" data-source="${Number(row.sourceAllocationId)}" aria-label="Return quantity from cost ${row.unitCostPaise==null?"unknown":`₹${(Number(row.unitCostPaise)/100).toFixed(2)}`}"></label>`).join("")}</div><p data-error role="alert"></p></div><footer class="klbs-drawer-footer"><button type="button" class="klbs-primary-btn" data-save>CONFIRM COST LAYERS</button></footer></section>`;
         document.body.appendChild(overlay);let chosen=false;
-        const drawer=window.KLBSDrawer.create({root:overlay,panel:overlay.querySelector(".klbs-drawer-panel"),labelledBy:"dynamicReturnCostTitle",initialFocus:()=>overlay.querySelector("[data-source]"),exitButtons:[overlay.querySelector("[data-close]")],onExit:()=>drawer.close(),onEscape:()=>false,onClosed:()=>{overlay.remove();if(!chosen)resolve(null);}});
+        const drawer=window.KLBSDrawer.create({root:overlay,panel:overlay.querySelector(".klbs-drawer-panel"),labelledBy:"dynamicReturnCostTitle",protectOverlayEdits:true,initialFocus:()=>overlay.querySelector("[data-source]"),exitButtons:[overlay.querySelector("[data-close]")],onExit:()=>drawer.close(),onEscape:()=>false,onClosed:()=>{overlay.remove();if(!chosen)resolve(null);}});
         overlay.querySelector("[data-save]").onclick=()=>{const rows=[...overlay.querySelectorAll("[data-source]")].map(input=>({sourceAllocationId:Number(input.dataset.source),quantity:Number(input.value||0)})).filter(row=>row.quantity>0);const error=overlay.querySelector("[data-error]");if(rows.reduce((sum,row)=>sum+row.quantity,0)!==Number(quantity)){error.textContent=`Selected quantities must total ${Number(quantity)}.`;return;}chosen=true;resolve(rows);drawer.close();};
         drawer.open({opener:document.activeElement});
     });

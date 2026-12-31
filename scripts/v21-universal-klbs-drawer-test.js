@@ -64,8 +64,10 @@ async function runtimeContract(source) {
     panel.append(exit, input); panel.focusables = [exit, input]; root.append(panel); parent.append(background, root);
     const opener = new FakeElement("opener"); opener.isConnected = true; document.activeElement = opener;
     let escapeIntercepts = 0;
+    let nestedModalOpen = false;
     const shell = window.KLBSDrawer.create({
         root, panel, labelledBy: "drawer-title", exitButtons: [exit], initialFocus: () => input,
+        protectOverlayEdits: true, isNestedModalOpen: () => nestedModalOpen,
         onEscape: () => { escapeIntercepts += 1; return false; }
     });
     assert(shell.open({ opener }), "drawer opens");
@@ -101,6 +103,28 @@ async function runtimeContract(source) {
     assert.strictEqual(background.inert, false, "background inert state is restored");
     assert.strictEqual(document.activeElement, opener, "focus returns to the invoking control");
     assert.strictEqual(shell.isOpen(), false);
+
+    shell.open({ opener });
+    const click = (downTarget = root, target = root) => {
+        let stopped = false;
+        root.listeners.pointerdown[0]({ button: 0, target: downTarget });
+        root.listeners.click[0]({ target, preventDefault() {}, stopPropagation() { stopped = true; } });
+        return stopped;
+    };
+    assert(!click(panel, root) && shell.isOpen(), "a drag from inside the drawer does not close it");
+    assert(!click(panel, panel) && shell.isOpen(), "a click inside does not close the drawer");
+    root.listeners.input[0]({ target: Object.assign(input, { matches: () => true }) });
+    assert(click() && shell.isOpen(), "outside click is consumed while a drawer has unsaved edits");
+    shell.markClean();
+    shell.setSaving(true);
+    assert(click() && shell.isOpen(), "outside click leaves an active save open");
+    shell.setSaving(false);
+    nestedModalOpen = true;
+    assert(click() && shell.isOpen(), "outside click leaves a nested modal open");
+    nestedModalOpen = false;
+    assert(click() && shell.isClosing(), "a clean drawer closes on outside click");
+    panel.listeners.transitionend.at(-1)({ target: panel, propertyName: "transform" });
+    assert.strictEqual(document.activeElement, opener, "outside dismissal restores focus");
 
     const rootTwo = new FakeElement("second-overlay"); rootTwo.hidden = true;
     const panelTwo = new FakeElement("second-panel"); rootTwo.append(panelTwo); parent.append(rootTwo);

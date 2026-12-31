@@ -388,6 +388,33 @@ margin-bottom:50px;
 .integration-button-small { padding:7px 11px; font-size:13px; }
 .integration-button-destructive { background:#fff; border-color:#b98a91; color:#8a3441; }
 .integration-button:hover,.integration-button:focus-visible { box-shadow:0 0 0 3px rgba(122,0,60,.14); }.integration-button:disabled { opacity:.62; cursor:wait; }
+.integration-outbox-actions [data-clear-selected]:enabled {
+    background:var(--primary);
+    border-color:var(--primary);
+    color:#fff;
+}
+.integration-outbox-actions [data-clear-selected]:enabled:hover {
+    background:var(--primary-dark);
+    border-color:var(--primary-dark);
+}
+.integration-outbox-actions [data-clear-all]:enabled {
+    background:#fff3f4;
+    border-color:#8a3441;
+    color:#8a3441;
+}
+.integration-outbox-actions [data-clear-all]:enabled:hover {
+    background:#8a3441;
+    color:#fff;
+}
+.integration-outbox-actions [data-clear-selected]:disabled,
+.integration-outbox-actions [data-clear-all]:disabled {
+    background:#f1eff0;
+    border-color:#d7d2d5;
+    color:#6c6569;
+    box-shadow:none;
+    opacity:1;
+    cursor:not-allowed;
+}
 .integration-identity-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:0 0 18px; }.integration-identity-grid>div { padding:12px 14px; border:1px solid #eee; border-radius:8px; background:#faf8f9; }.integration-identity-grid span { display:block; color:#666; font-size:13px; margin-bottom:4px; }.integration-identity-grid strong { color:var(--primary); letter-spacing:.04em; }.integration-security-note { margin:0 0 20px; color:#5b5558; font-size:14px; line-height:1.5; }.integration-advanced { margin-top:28px; padding-top:18px; border-top:1px solid #ddd; }.integration-advanced h2 { margin-top:0; }
 .integration-guide { margin-top:28px; padding-top:18px; border-top:1px solid var(--border); line-height:1.55; }
 .integration-guide h2 { margin-top:0; }
@@ -402,7 +429,7 @@ margin-bottom:50px;
 .settings-layout:has(.backup-encryption-form) .settings-header { max-width:900px; margin:0 auto 22px; padding:0 8px; text-align:center; }
 .settings-layout:has(.backup-encryption-form) .settings-header h1 { margin:0 0 8px; color:var(--primary); font-size:clamp(26px,3vw,38px); font-weight:800; line-height:1.2; text-align:center; }
 .settings-layout:has(.backup-encryption-form) .settings-header .page-subtitle { max-width:760px; margin:0 auto; color:var(--text-light); font-size:16px; line-height:1.5; text-align:center; }
-#settingsPage:has(.backup-encryption-form) > .bill-top-bar { margin-bottom:12px; padding:34px 40px 0; box-sizing:border-box; }
+#settingsPage:has(.backup-encryption-form) > .bill-top-bar { margin-bottom:12px; }
 .backup-encryption-form { width:min(100%,900px); max-width:900px; box-sizing:border-box; margin:20px auto; }
 .backup-encryption-panel { padding:26px; border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--card); box-shadow:var(--shadow); }
 .backup-encryption-panel h2 { margin:24px 0 12px; color:var(--primary); font-size:18px; letter-spacing:.08em; }
@@ -430,7 +457,7 @@ margin-bottom:50px;
     .integration-identity-grid { grid-template-columns:1fr; }
     .integration-actions,.crm-sync-actions { gap:9px; }
     .integration-actions>button,.crm-sync-actions>button { flex:1 1 145px; min-width:0; }
-    #settingsPage:has(.backup-encryption-form) > .bill-top-bar { margin-bottom:18px; padding:34px 14px 0; box-sizing:border-box; }
+    #settingsPage:has(.backup-encryption-form) > .bill-top-bar { margin-bottom:18px; }
     #settingsPage:has(.backup-encryption-form) > .bill-top-bar .back-btn { max-width:100%; min-height:44px; padding:10px 16px; font-size:16px; }
     #settingsPage:has(.backup-encryption-form) #settingsPageContent { width:100%; max-width:100%; padding:18px 14px 28px; box-sizing:border-box; }
     .settings-layout:has(.backup-encryption-form) .settings-header { margin-bottom:18px; }

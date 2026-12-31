@@ -470,8 +470,8 @@ async function showDayClosingPage() {
                         <p id="dcOutboxSummary">Loading delivery status…</p>
                     </div>
                     <div class="dc-outbox-counts">
-                        <span>Pending <strong id="dcOutboxPending">—</strong></span>
-                        <span>Failed <strong id="dcOutboxFailed">—</strong></span>
+                        <span>Visible pending <strong id="dcOutboxPending">—</strong></span>
+                        <span>Visible failed <strong id="dcOutboxFailed">—</strong></span>
                     </div>
                     <button id="dcOutboxOpen" type="button" class="integration-button integration-button-secondary">VIEW DELIVERY DETAILS</button>
                 </section>
@@ -537,9 +537,7 @@ async function showDayClosingPage() {
         renderDayClosingSummary(summary);
         try {
             const outbox=await window.electronAPI.getIntegrationOutboxStatus();
-            document.getElementById("dcOutboxPending").textContent=String(outbox.pendingCount||0);
-            document.getElementById("dcOutboxFailed").textContent=String(outbox.failedCount||0);
-            document.getElementById("dcOutboxSummary").textContent=outbox.failedCount>0?"Failed deliveries need attention.":outbox.pendingCount>0?"One or more deliveries are pending.":"No pending or failed deliveries.";
+            updateIntegrationOutboxSummary(integrationOutboxSummary(outbox.items));
         } catch(error) {
             document.getElementById("dcOutboxSummary").textContent=error.message||"Delivery status is unavailable.";
         }

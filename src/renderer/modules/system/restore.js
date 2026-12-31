@@ -21,6 +21,7 @@ function formatRestoreDateTime(value) {
 
 function requestBackupPassword(message = "", title = "Unlock Backup") {
     return new Promise(resolve => {
+        const previousFocus = document.activeElement;
         const overlay = document.createElement("div");
         overlay.className = "backup-password-overlay";
         const panel = document.createElement("form");
@@ -33,7 +34,18 @@ function requestBackupPassword(message = "", title = "Unlock Backup") {
             error.textContent = message;
             error.style.display = "block";
         }
-        const finish = value => { overlay.remove(); resolve(value); };
+        const finish = value => {
+            window.removeEventListener("keydown", cancelOnEscape, true);
+            overlay.remove();
+            if (previousFocus?.isConnected) previousFocus.focus?.({ preventScroll: true });
+            resolve(value);
+        };
+        const cancelOnEscape = event => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            finish(null);
+        };
         panel.querySelector("[data-cancel]").addEventListener("click", () => finish(null));
         panel.addEventListener("submit", event => {
             event.preventDefault();
@@ -49,6 +61,7 @@ function requestBackupPassword(message = "", title = "Unlock Backup") {
         overlay.addEventListener("click", event => { if (event.target === overlay) finish(null); });
         overlay.appendChild(panel);
         document.body.appendChild(overlay);
+        window.addEventListener("keydown", cancelOnEscape, true);
         input.focus();
     });
 }

@@ -202,16 +202,16 @@
             const overlay=document.createElement("div");overlay.className="klbs-drawer-overlay";
             overlay.innerHTML=`<aside class="klbs-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="soMrpTitle" tabindex="-1"><header class="klbs-drawer-header"><h2 id="soMrpTitle" class="klbs-drawer-title">SELECT MRP FOR OUTWARD</h2><button type="button" class="klbs-drawer-exit" data-close>EXIT</button></header><div class="klbs-drawer-body"><p>${esc(line.product_name_snapshot||line.barcode)} · quantity ${Number(line.recognized_quantity)}</p><div data-rows></div><p data-error role="alert"></p></div><footer class="klbs-drawer-footer"><button type="button" class="klbs-primary-btn" data-save>SAVE MRP ALLOCATION</button></footer></aside>`;
             document.body.appendChild(overlay);
-            const drawer=window.KLBSDrawer.create({root:overlay,panel:overlay.querySelector(".klbs-drawer-panel"),labelledBy:"soMrpTitle",initialFocus:()=>overlay.querySelector("[data-quantity]"),exitButtons:[overlay.querySelector("[data-close]")],onExit:()=>drawer.close(),onEscape:()=>false,onClosed:()=>overlay.remove()});
+            const drawer=window.KLBSDrawer.create({root:overlay,panel:overlay.querySelector(".klbs-drawer-panel"),labelledBy:"soMrpTitle",protectOverlayEdits:true,initialFocus:()=>overlay.querySelector("[data-quantity]"),exitButtons:[overlay.querySelector("[data-close]")],onExit:()=>drawer.close(),onEscape:()=>false,onClosed:()=>overlay.remove()});
             const priorById=new Map(prior.map(row=>[Number(row.bucket_id),Number(row.quantity)]));
             overlay.querySelector("[data-rows]").innerHTML=eligible.map(bucket=>`<label class="so-mrp-allocation"><span>MRP ₹${Number(bucket.mrp).toFixed(2)} · available ${Number(bucket.available)}</span><input type="number" min="0" step="1" inputmode="numeric" data-bucket="${Number(bucket.id)}" data-quantity value="${priorById.get(Number(bucket.id))||0}"></label>`).join("");
-            overlay.querySelector("[data-save]").onclick=async()=>{try{
+            overlay.querySelector("[data-save]").onclick=async()=>{drawer.setSaving(true);try{
                 const allocations=[...overlay.querySelectorAll("[data-bucket]")].map(input=>({bucketId:Number(input.dataset.bucket),quantity:Number(input.value||0)})).filter(row=>row.quantity>0).map(row=>{const bucket=eligible.find(item=>Number(item.id)===row.bucketId);return{mrpPaise:Number(bucket.mrpPaise),quantity:row.quantity};});
                 if(allocations.reduce((sum,row)=>sum+row.quantity,0)!==Number(line.recognized_quantity))throw new Error(`MRP quantities must total ${Number(line.recognized_quantity)}.`);
                 const byId=new Map(eligible.map(bucket=>[Number(bucket.mrpPaise),bucket]));
                 for(const row of allocations){const bucket=byId.get(row.mrpPaise);if(row.quantity>Number(bucket.available))throw new Error(`Not enough stock under MRP ₹${Number(bucket.mrp).toFixed(2)}.`);}
                 await api().stockOutwardMrpAllocate({movementId:documentData.document.id,lineId:Number(line.id),allocations});drawer.close();showMessage("MRP allocation saved.");
-            }catch(error){overlay.querySelector("[data-error]").textContent=error?.message||"Could not save MRP allocation.";}};
+            }catch(error){overlay.querySelector("[data-error]").textContent=error?.message||"Could not save MRP allocation.";}finally{drawer.setSaving(false);}};
             drawer.open({opener:document.activeElement});
         }catch(error){showMessage(safeError(error,"Could not load MRP stock."),true);}
     }

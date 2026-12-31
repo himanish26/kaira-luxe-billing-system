@@ -105,7 +105,7 @@
         unresolvedDrawer = window.KLBSDrawer.create({
             root: el("siUnresolvedOverlay"), panel: el("siUnresolvedDrawer"),
             labelledBy: "siUnresolvedTitle", exitButtons: [el("siUnresolvedExit")],
-            initialFocus: () => el("siUnresolvedExit"), closeOnOverlay: true,
+            initialFocus: () => el("siUnresolvedExit"),
             restoreFocus: () => el("siScanner"),
             onClosing: () => { selectedUnresolvedLineIds.clear(); clearUnresolvedRetryAlert(); },
             onExit: closeUnresolvedDrawer, onEscape: () => { closeUnresolvedDrawer(); return true; }
@@ -757,6 +757,7 @@
             root: overlay,
             panel: overlay.querySelector(".klbs-drawer-panel"),
             labelledBy: "siMrpReconcileTitle",
+            protectOverlayEdits: true,
             initialFocus: () => overlay.querySelector("[data-barcode]"),
             exitButtons: [overlay.querySelector("[data-close]")],
             onExit: () => drawer.close(),
@@ -814,17 +815,19 @@
         overlay.querySelector("[data-barcode]").addEventListener("keydown", event => {
             if (event.key === "Enter") { event.preventDefault(); loadStock(); }
         });
-        overlay.querySelector("[data-add]").onclick = addRow;
+        overlay.querySelector("[data-add]").onclick = () => { drawer.markEdited(); addRow(); };
         rows.addEventListener("input", updateCount);
         rows.addEventListener("click", event => {
             if (!event.target.closest("[data-remove]")) return;
             const entries = rows.querySelectorAll(".si-mrp-reconcile-row");
             if (entries.length <= 1) return;
+            drawer.markEdited();
             event.target.closest(".si-mrp-reconcile-row").remove();
             updateCount();
         });
         overlay.querySelector("[data-reason]").addEventListener("input", updateCount);
         save.onclick = async () => {
+            drawer.setSaving(true);
             try {
                 if (!detail) throw new Error("Load the barcode stock first.");
                 const allocations = [...rows.querySelectorAll(".si-mrp-reconcile-row")].map(row => ({
@@ -841,7 +844,7 @@
                 drawer.close();
             } catch (failure) {
                 error.textContent = failure?.message || "Could not save the MRP breakdown.";
-            }
+            } finally { drawer.setSaving(false); }
         };
         drawer.open({opener:document.activeElement});
     }
@@ -872,11 +875,12 @@
         renderRows();
         let drawer;
         const close = () => drawer.close();
-        drawer = window.KLBSDrawer.create({ root: overlay, panel: overlay.querySelector(".klbs-drawer-panel"), labelledBy: "siMrpAllocationTitle", initialFocus: () => overlay.querySelector('[data-field="mrp"]'), exitButtons: [overlay.querySelector("[data-close]")], onExit: close, onEscape: () => false, onClosed: () => overlay.remove() });
-        overlay.querySelector("[data-add-row]").onclick = () => { rows.push({ mrp:"",quantity:"",unitCost:"" }); renderRows(); };
+        drawer = window.KLBSDrawer.create({ root: overlay, panel: overlay.querySelector(".klbs-drawer-panel"), labelledBy: "siMrpAllocationTitle", protectOverlayEdits: true, initialFocus: () => overlay.querySelector('[data-field="mrp"]'), exitButtons: [overlay.querySelector("[data-close]")], onExit: close, onEscape: () => false, onClosed: () => overlay.remove() });
+        overlay.querySelector("[data-add-row]").onclick = () => { drawer.markEdited(); rows.push({ mrp:"",quantity:"",unitCost:"" }); renderRows(); };
         list.addEventListener("input", event => { const input=event.target.closest("[data-field]"); if(input) rows[Number(input.dataset.index)][input.dataset.field]=input.value; });
         overlay.querySelector("[data-save]").onclick = async () => {
             const error=overlay.querySelector("[data-error]");
+            drawer.setSaving(true);
             try {
                 const allocations=rows.map(row=>({mrp:row.mrp,quantity:row.quantity,unitCost:row.unitCost}));
                 const total=allocations.reduce((sum,row)=>sum+Number(row.quantity||0),0);
@@ -885,6 +889,7 @@
                 await api().stockInwardMrpAllocate({movementId:documentData.document.id,lineId:Number(line.id),allocations});
                 close(); showMessage("MRP and invoice rate saved.");
             } catch (failure) { error.textContent=failure?.message||"Could not save MRP allocation."; }
+            finally { drawer.setSaving(false); }
         };
         drawer.open({opener:document.activeElement});
     }

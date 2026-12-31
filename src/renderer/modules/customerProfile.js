@@ -204,6 +204,7 @@
     window.updateNewBillCustomerStoreCredit = setStoreCredit;
 
     function setDrawerView(view) {
+        if (view !== drawerMode) customerDrawerShell.markClean();
         chooserView.hidden = view !== "chooser";
         profileView.hidden = view !== "profile";
         formView.hidden = view !== "form";
@@ -238,6 +239,8 @@
         background: () => [...(drawerContext === "management" && customersScreen ? customersScreen.children : newBillScreen.children)].filter(node => node !== drawer),
         stateClasses: { open: "customer-drawer-open", visible: "customer-drawer-visible", closing: "customer-drawer-closing" },
         labelledBy: "customerProfileTitle",
+        protectOverlayEdits: true,
+        onExit: closeDrawer,
         onEscape: () => { closeDrawer(); return true; },
         onOpening: () => { drawer.dataset.customerContext = drawerContext; },
         onClosed: () => { drawerMode = "closed"; drawerReturnFocus = null; },
@@ -266,7 +269,6 @@
     }
     window.closeNewBillCustomerDrawer = closeDrawer;
     byId("customerDrawerBack").addEventListener("click", closeDrawer);
-    drawer.addEventListener("click", event => { if (event.target === drawer) event.preventDefault(); });
 
     function showForm(profile, { newBill = false, editing = false } = {}) {
         drawerEditing = editing;
@@ -494,8 +496,6 @@
     async function loadDrawerProfile(id, { preservePage = false } = {}) {
         const request = ++drawerProfileRequest;
         const historyRequest = ++purchaseHistoryRequest;
-        selectedProfile = null;
-        updateCustomerButton();
         drawerError.textContent = "Loading customer profile…"; clearExpandedBill();
         byId("drawerCustomerName").textContent = "";
         byId("drawerCustomerCode").textContent = "";
@@ -627,6 +627,7 @@
         mobileInput._customerLookupTimer = setTimeout(() => lookupMobile(normalized, true), 180);
     });
     customerButton.addEventListener("click", async () => {
+        setDrawerContext("new-bill");
         const mobile = normalizeMobile(mobileInput.value);
         const id = Number(selectedId.value);
         if (id) {
@@ -639,11 +640,8 @@
             const request = ++latestLookup;
             try { matches = await window.electronAPI.findCustomersByMobile(mobile); }
             catch (error) {
-                openDrawer("form", "NEW CUSTOMER");
-                byId("customerDrawerHelper").textContent = "Customer details are optional for billing.";
-                byId("customerProfileSave").textContent = "SAVE CUSTOMER";
-                byId("profileName").value = nameInput.value || "";
-                byId("profileMobile").value = mobileInput.value || "";
+                if (request !== latestLookup || normalizeMobile(mobileInput.value) !== mobile) return;
+                showForm(null, { newBill: true });
                 drawerError.textContent = error.message || "Customer profiles could not be loaded.";
                 return;
             }
@@ -655,12 +653,7 @@
             const request = ++latestLookup; await hydrateSelectedProfile(matches[0], request);
             openDrawer("profile", "CUSTOMER PROFILE"); await loadDrawerProfile(matches[0].id); return;
         }
-        openDrawer("form", "NEW CUSTOMER");
-        byId("customerDrawerHelper").textContent = "Customer details are optional for billing.";
-        byId("customerProfileCancel").textContent = "CANCEL";
-        byId("customerProfileSave").textContent = "SAVE CUSTOMER";
-        byId("profileName").value = nameInput.value || ""; byId("profileMobile").value = mobileInput.value || "";
-        byId("profileBirthday").value = ""; byId("profileAnniversary").value = ""; byId("profileEmail").value = ""; byId("profileNotes").value = "";
+        showForm(null, { newBill: true });
         byId("drawerCustomerName").textContent = "";
         if (mobile && currentCredit(mobile)) renderDrawerCredit();
         else if (mobile) {
@@ -715,20 +708,31 @@
         const email = normalizeOptionalEmail(byId("profileEmail").value); if (email === null) { byId("profileEmail").focus(); return; }
         const data = { name: byId("profileName").value, mobile: byId("profileMobile").value, birthday_ddmm: byId("profileBirthday").value, marriage_anniversary_ddmm: byId("profileAnniversary").value, email, notes: byId("profileNotes").value };
         const id = Number(drawer.dataset.profileId); const save = byId("customerProfileSave"); save.disabled = true;
+        customerDrawerShell.setSaving(true);
+        let savePending = true;
+        const finishSave = () => {
+            if (!savePending) return;
+            savePending = false;
+            customerDrawerShell.setSaving(false);
+            save.disabled = false;
+        };
         try {
             const managementContext = drawerContext === "management";
             const profile = id
                 ? await (managementContext ? window.electronAPI.updateCustomerProfileForManagement(id, data) : window.electronAPI.updateCustomerProfile(id, data))
                 : await (managementContext ? window.electronAPI.createCustomerProfileForManagement(data) : window.electronAPI.createCustomerProfile(data));
+            finishSave();
             if (drawerContext === "management") { const done = managementSaveHandler; managementSaveHandler = null; closeDrawer(); if (done) await done(profile); return; }
-            setSelected(profile);
+            clearTimeout(mobileInput._customerLookupTimer);
+            latestLookup += 1;
             if (!id) { nameInput.value = profile.name; mobileInput.value = profile.mobile; }
+            setSelected(profile);
             if (drawerIsOpen()) {
                 drawerEditing = false; pendingMobile = profile.mobile || "";
                 await loadDrawerProfile(profile.id); drawerBody.scrollTop = 0;
             } else { drawer.style.display = "none"; }
         } catch (error) { validation.textContent = error.message || "Customer profile could not be saved."; }
-        finally { save.disabled = false; }
+        finally { finishSave(); }
     });
     window.openCustomerDetailsForManagement = (profile, onSaved) => {
         managementSaveHandler = typeof onSaved === "function" ? onSaved : null;

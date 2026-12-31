@@ -301,7 +301,6 @@
             labelledBy: "inventoryStyleExplorerTitle",
             initialFocus: () => byId("styleExplorerInput"),
             exitButtons: [byId("closeStyleExplorerBtn")],
-            closeOnOverlay: true,
             onExit: close,
             onEscape: () => { close(); return true; }
         });

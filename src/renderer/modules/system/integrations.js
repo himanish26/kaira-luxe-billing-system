@@ -28,13 +28,37 @@ function integrationOutboxDismissedItems() {
         return new Set();
     }
 }
-function integrationOutboxVisibleItems(items) {
-    const dismissed = integrationOutboxDismissedItems();
-    return (Array.isArray(items) ? items : []).filter(item => !dismissed.has(String(item.key)));
+function integrationOutboxSummary(items, dismissed = integrationOutboxDismissedItems()) {
+    const rows = Array.isArray(items) ? items : [];
+    const visible = rows.filter(item => !dismissed.has(String(item.key)));
+    const failed = visible.filter(item => item.status === "FAILED").length;
+    const pending = visible.filter(item => item.status === "PENDING" || item.status === "PROCESSING").length;
+    const hidden = rows.length - visible.length;
+    const status = failed ? "ACTION REQUIRED" : pending ? "DELIVERIES PENDING" :
+        hidden ? "NO VISIBLE DELIVERIES" : "ALL REPORTS UP TO DATE";
+    const statusClass = failed ? "failed" : pending ? "pending" : hidden ? "" : "success";
+    const detail = failed ? `${failed} failed ${failed === 1 ? "delivery requires" : "deliveries require"} attention.` :
+        pending ? "One or more Day Closing deliveries are pending." : "No visible pending or failed deliveries.";
+    const message = hidden ? `${detail} Cleared items remain in delivery history.` : detail;
+    return { visible, failed, pending, status, statusClass, message };
 }
-function updateIntegrationOutboxVisibleCount(items) {
-    const button = document.getElementById("openIntegrationOutbox");
-    if (button) button.textContent = `VIEW DELIVERY DETAILS (${integrationOutboxVisibleItems(items).length})`;
+function updateIntegrationOutboxSummary(summary) {
+    const setText = (id, value) => {
+        const element = document.getElementById(id);
+        if (element) element.textContent = value;
+    };
+    setText("integrationOutboxPending", summary.pending);
+    setText("integrationOutboxFailed", summary.failed);
+    setText("integrationOutboxOverviewMessage", summary.message);
+    setText("openIntegrationOutbox", `VIEW DELIVERY DETAILS (${summary.visible.length})`);
+    setText("dcOutboxPending", summary.pending);
+    setText("dcOutboxFailed", summary.failed);
+    setText("dcOutboxSummary", summary.message);
+    const status = document.getElementById("integrationOutboxOverviewStatus");
+    if (status) {
+        status.textContent = summary.status;
+        status.className = `integration-outbox-status ${summary.statusClass}`;
+    }
 }
 async function loadCustomerCrmForm() {
     const [crm, config] = await Promise.all([
@@ -86,10 +110,8 @@ async function showSystemHealthPage() {
     const checkedAt = integrationTime(new Date().toISOString());
     const deliveryClass = value => value === "FAILED" ? "failed" : value === "DELIVERED" || value === "SUCCESS" ? "success" : "pending";
     const deliveryText = value => value === "DELIVERED" ? "DELIVERED" : value || "NOT APPLICABLE";
-    const reportStatus = outbox.failedCount > 0 ? "ACTION REQUIRED" : outbox.pendingCount > 0 ? "DELIVERIES PENDING" : "ALL REPORTS UP TO DATE";
-    const reportStatusClass = outbox.failedCount > 0 ? "failed" : outbox.pendingCount > 0 ? "pending" : "success";
-    const reportStatusDetail = outbox.failedCount > 0 ? `${outbox.failedCount} failed ${outbox.failedCount === 1 ? "delivery requires" : "deliveries require"} attention.` : outbox.pendingCount > 0 ? "One or more Day Closing deliveries are pending." : "No actionable Day Closing deliveries.";
-    const outboxSection = `<section class="integration-section integration-outbox"><div class="integration-outbox-header"><div><h2>INTEGRATION OUTBOX</h2><p>Automatic delivery of Day Closing reports</p></div><button id="refreshIntegrationStatus" class="integration-button integration-button-secondary">REFRESH STATUS</button></div><div class="integration-outbox-summary"><div><span>INTERNET</span><strong style="color:${outbox.online ? "#198754" : "#c62828"}; background:transparent;">${outbox.online ? "ONLINE" : "OFFLINE"}</strong></div><div><span>PENDING DELIVERIES</span><strong>${outbox.pendingCount}</strong></div><div><span>FAILED DELIVERIES</span><strong>${outbox.failedCount || 0}</strong></div><div><span>LAST CHECKED</span><strong>${checkedAt}</strong></div></div><div class="integration-outbox-overview"><strong class="integration-outbox-status ${reportStatusClass}">${reportStatus}</strong><span>${reportStatusDetail} Pending and failed rows remain in delivery history, including rows hidden from this view.</span><button id="openIntegrationOutbox" class="integration-button integration-button-secondary">VIEW DELIVERY DETAILS (${integrationOutboxVisibleItems(outbox.items).length})</button></div></section>`;
+    const summary = integrationOutboxSummary(outbox.items);
+    const outboxSection = `<section class="integration-section integration-outbox"><div class="integration-outbox-header"><div><h2>INTEGRATION OUTBOX</h2><p>Automatic delivery of Day Closing reports</p></div><button id="refreshIntegrationStatus" class="integration-button integration-button-secondary">REFRESH STATUS</button></div><div class="integration-outbox-summary"><div><span>INTERNET</span><strong style="color:${outbox.online ? "#198754" : "#c62828"}; background:transparent;">${outbox.online ? "ONLINE" : "OFFLINE"}</strong></div><div><span>VISIBLE PENDING DELIVERIES</span><strong id="integrationOutboxPending">${summary.pending}</strong></div><div><span>VISIBLE FAILED DELIVERIES</span><strong id="integrationOutboxFailed">${summary.failed}</strong></div><div><span>LAST CHECKED</span><strong>${checkedAt}</strong></div></div><div class="integration-outbox-overview"><strong id="integrationOutboxOverviewStatus" class="integration-outbox-status ${summary.statusClass}">${summary.status}</strong><span id="integrationOutboxOverviewMessage">${summary.message}</span><button id="openIntegrationOutbox" class="integration-button integration-button-secondary">VIEW DELIVERY DETAILS (${summary.visible.length})</button></div></section>`;
     renderSettingsPage({ title:"SYSTEM HEALTH", icon:"&#129658;", subtitle:"Application integrations and operational status.", backText:"← System", backAction:() => { invalidateSystemHealthRequests(); showSystemPage(); },
         content:`${outboxSection}<section class="integration-section"><h2>INTEGRATIONS</h2><div class="integration-summary-grid">
         <article class="integration-card"><h3>EMAIL &amp; BACKUP</h3><strong class="${integrationStatusClass(config.email.configured ? "CONFIGURED" : "NOT CONFIGURED")}">${config.email.configured ? "CONFIGURED" : "NOT CONFIGURED"}</strong>${source(config.email)}
@@ -120,14 +142,23 @@ function openIntegrationOutboxDrawer(outbox) {
     const close=()=>drawer?.close();
     drawer=window.KLBSDrawer.create({root:overlay,panel:overlay.querySelector(".klbs-drawer-panel"),labelledBy:"integrationOutboxTitle",initialFocus:()=>overlay.querySelector("[data-close]"),exitButtons:[overlay.querySelector("[data-close]")],onExit:close,onEscape:()=>false,onClosed:()=>overlay.remove()});
     const render=()=>{
-        const current=items.filter(item=>!dismissed.has(String(item.key)));
-        updateIntegrationOutboxVisibleCount(items);
+        const summary = integrationOutboxSummary(items, dismissed);
+        const current = summary.visible;
+        updateIntegrationOutboxSummary(summary);
         overlay.querySelector("[data-items]").innerHTML=current.length?current.map(item=>`<article class="integration-outbox-detail"><label><input type="checkbox" data-select="${integrationEscape(item.key)}" aria-label="Select ${integrationEscape(item.channel)} ${integrationEscape(item.businessDate)} for clear"><span>${integrationEscape(formatDate(item.businessDate))} · ${integrationEscape(item.channel)}</span></label><b class="integration-outbox-status ${item.status==="FAILED"?"failed":item.status==="PROCESSING"?"pending":"pending"}">${integrationEscape(item.status)}</b><p>${integrationEscape(item.lastError||"No error detail recorded.")}</p><button type="button" class="integration-button integration-button-small integration-button-secondary" data-retry="${integrationEscape(item.key)}" ${item.retryable?"":"disabled"}>RETRY ${integrationEscape(item.channel)}</button></article>`).join(""):"<p class=\"integration-outbox-empty\">No visible pending or failed deliveries.</p>";
         overlay.querySelectorAll("[data-retry]").forEach(button=>button.onclick=async()=>{const item=items.find(row=>String(row.key)===button.dataset.retry);if(!item)return;button.disabled=true;overlay.querySelector("[data-message]").textContent="Retrying selected delivery…";try{await window.electronAPI.retryIntegrationOutboxItem({source:item.source,id:item.id,channel:item.channel});overlay.querySelector("[data-message]").textContent="Delivery retry finished. Refreshing status…";close();await showSystemHealthPage();}catch(error){overlay.querySelector("[data-message]").textContent=error.message||"Delivery retry could not be started.";button.disabled=!item.retryable;}});
         overlay.querySelector("[data-refresh]").onclick=()=>{close();showSystemHealthPage();};
         const clear=keys=>{for(const key of keys)dismissed.add(String(key));try{localStorage.setItem(integrationOutboxDismissedKey,JSON.stringify([...dismissed]));}catch(_){}render();};
-        overlay.querySelector("[data-clear-selected]").onclick=()=>clear([...overlay.querySelectorAll("[data-select]:checked")].map(input=>input.dataset.select));
-        overlay.querySelector("[data-clear-all]").onclick=()=>clear(current.map(item=>item.key));
+        const clearSelected = overlay.querySelector("[data-clear-selected]");
+        const clearAll = overlay.querySelector("[data-clear-all]");
+        const selected = () => [...overlay.querySelectorAll("[data-select]:checked")];
+        clearSelected.disabled = true;
+        clearAll.disabled = !current.length;
+        overlay.querySelectorAll("[data-select]").forEach(input => input.onchange = () => {
+            clearSelected.disabled = !selected().length;
+        });
+        clearSelected.onclick = () => clear(selected().map(input => input.dataset.select));
+        clearAll.onclick = () => clear(current.map(item => item.key));
     };
     render();
     drawer.open();
