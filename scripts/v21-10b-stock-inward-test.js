@@ -562,6 +562,9 @@ async function v5MovementTables(db) {
         const migration = fs.readFileSync(path.join(__dirname,"../src/database/stockInwardMigration.js"),"utf8");
         const ui = fs.readFileSync(path.join(__dirname,"../src/renderer/modules/stockInward.js"),"utf8");
         const main = fs.readFileSync(path.join(__dirname,"../src/main/main.js"),"utf8");
+        assert.match(ui,/line\.brand\|\|"—"/,"Stock Inward item rows expose the resolved Product Master or invoice brand");
+        assert.match(main,/brand:line\.brand\|\|"—"/,"Stock Inward print payload carries the resolved brand");
+        assert.match(fs.readFileSync(path.join(__dirname,"../src/renderer/stock-inward-receipt.html"),"utf8"),/Brand: \$\{esc\(item\.brand\)\}/,"thermal Stock Inward receipt prints the brand");
         const inventoryUi = fs.readFileSync(path.join(__dirname,"../src/renderer/modules/inventory.js"),"utf8");
         const exportDataUi=fs.readFileSync(path.join(__dirname,"../src/renderer/modules/system/exportData.js"),"utf8");
         assert.match(inventoryUi,/requestOptionalManagerAuthorization\("INVENTORY_INWARD"\)[\s\S]*?stockInwardEnter\(grant\)[\s\S]*?openStockInwardPage/,"Inventory applies the configured Manager authorization before opening Home");

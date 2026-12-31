@@ -256,7 +256,9 @@ function createStockInwardService(database, options = {}) {
     async function readDocument(movementId) {
         const doc = await get("SELECT * FROM stock_movements WHERE id=? AND direction='INWARD'", [movementId]);
         if (!doc) return null;
-        const lines = await all("SELECT * FROM stock_movement_lines WHERE movement_id=? ORDER BY id", [movementId]);
+        const lines = await all(`SELECT l.*,COALESCE(NULLIF(p.brand,''),(SELECT i.brand FROM stock_movement_invoice_lines i
+            WHERE i.movement_id=l.movement_id AND i.barcode=l.barcode ORDER BY i.line_number LIMIT 1),'') AS brand
+            FROM stock_movement_lines l LEFT JOIN products p ON p.id=l.product_id WHERE l.movement_id=? ORDER BY l.id`, [movementId]);
         const movementMrpAllocations = await all(`SELECT a.id,a.movement_line_id,a.quantity,a.posted_quantity,a.unit_cost_paise,a.posting_state,
             b.mrp_paise,a.mrp_change_status FROM stock_movement_mrp_allocations a
             JOIN product_mrp_buckets b ON b.id=a.bucket_id JOIN stock_movement_lines l ON l.id=a.movement_line_id

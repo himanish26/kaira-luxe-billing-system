@@ -464,6 +464,18 @@ async function showDayClosingPage() {
 
                 </section>
 
+                <section class="dc-outbox-panel" aria-labelledby="dcOutboxTitle">
+                    <div>
+                        <h2 id="dcOutboxTitle">INTEGRATION OUTBOX</h2>
+                        <p id="dcOutboxSummary">Loading delivery status…</p>
+                    </div>
+                    <div class="dc-outbox-counts">
+                        <span>Pending <strong id="dcOutboxPending">—</strong></span>
+                        <span>Failed <strong id="dcOutboxFailed">—</strong></span>
+                    </div>
+                    <button id="dcOutboxOpen" type="button" class="integration-button integration-button-secondary">VIEW DELIVERY DETAILS</button>
+                </section>
+
             </div>
 
 
@@ -502,9 +514,20 @@ async function showDayClosingPage() {
     const startButton = document.getElementById("startDayClosingBtn");
     const reopenButton = document.getElementById("reopenDayBtn");
     const historyButton = document.getElementById("dayClosingHistoryBtn");
+    const outboxButton = document.getElementById("dcOutboxOpen");
     startButton.addEventListener("click", startDayClosing);
     reopenButton.addEventListener("click", reopenBusinessDay);
     historyButton.addEventListener("click", () => showDayClosingHistoryPage());
+    outboxButton.addEventListener("click", async () => {
+        outboxButton.disabled=true;
+        try {
+            const outbox=await window.electronAPI.getIntegrationOutboxStatus();
+            if(typeof window.openIntegrationOutboxDrawer==="function") window.openIntegrationOutboxDrawer(outbox);
+            else document.getElementById("dcOutboxSummary").textContent="Delivery details are unavailable. Reopen System Health and refresh status.";
+        } catch(error) {
+            document.getElementById("dcOutboxSummary").textContent=error.message||"Delivery details could not be loaded.";
+        } finally { outboxButton.disabled=false; }
+    });
 
     try {
         const [summary, status] = await Promise.all([
@@ -512,6 +535,14 @@ async function showDayClosingPage() {
             window.electronAPI.getBusinessDayStatus()
         ]);
         renderDayClosingSummary(summary);
+        try {
+            const outbox=await window.electronAPI.getIntegrationOutboxStatus();
+            document.getElementById("dcOutboxPending").textContent=String(outbox.pendingCount||0);
+            document.getElementById("dcOutboxFailed").textContent=String(outbox.failedCount||0);
+            document.getElementById("dcOutboxSummary").textContent=outbox.failedCount>0?"Failed deliveries need attention.":outbox.pendingCount>0?"One or more deliveries are pending.":"No pending or failed deliveries.";
+        } catch(error) {
+            document.getElementById("dcOutboxSummary").textContent=error.message||"Delivery status is unavailable.";
+        }
         if (status.closed) {
             startButton.disabled = true;
             startButton.textContent = "✓ BUSINESS DAY CLOSED";
@@ -811,7 +842,8 @@ async function startDayClosing() {
         renderDayClosingSummary({
             ...finalSnapshot,
             emailStatus: result.onlineDelivery.emailStatus === "DELIVERED" ? "Sent"
-                : result.onlineDelivery.emailStatus === "PENDING" ? "Retry queued" : "Failed"
+                : /automatic .*email.*not configured/i.test(String(result.onlineDelivery.emailError || "")) ? "Configuration required"
+                    : result.onlineDelivery.emailStatus === "PENDING" ? "Retry queued" : "Failed"
         });
 
         const warnings = [];

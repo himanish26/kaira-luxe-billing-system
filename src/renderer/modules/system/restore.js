@@ -19,14 +19,20 @@ function formatRestoreDateTime(value) {
     return `${get("day")} ${get("month")} ${get("year")}, ${get("hour").padStart(2, "0")}:${get("minute")} ${get("dayPeriod").toUpperCase()}`;
 }
 
-function requestBackupPassword() {
+function requestBackupPassword(message = "", title = "Unlock Backup") {
     return new Promise(resolve => {
         const overlay = document.createElement("div");
-        overlay.style.cssText = "position:fixed;inset:0;z-index:10000;background:rgba(18,16,18,.58);display:grid;place-items:center;padding:24px";
+        overlay.className = "backup-password-overlay";
         const panel = document.createElement("form");
-        panel.style.cssText = "width:min(520px,100%);background:#fff;border-radius:18px;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,.3);display:grid;gap:16px";
-        panel.innerHTML = '<h2 style="margin:0">Unlock Backup</h2><p style="margin:0">Enter the recovery password used when this ZIP backup was created.</p><input type="password" autocomplete="current-password" aria-label="Backup recovery password" style="padding:14px;border:1px solid #aaa;border-radius:8px;font-size:18px"><div style="display:flex;justify-content:flex-end;gap:12px"><button type="button" data-cancel>Cancel</button><button type="submit">Continue</button></div><p data-error role="alert" style="display:none;color:#a00;margin:0"></p>';
+        panel.className = "backup-password-panel";
+        panel.innerHTML = '<h2 class="backup-password-title">UNLOCK BACKUP</h2><p class="backup-password-description">Enter the recovery password used when this ZIP backup was created.</p><input class="backup-password-input" type="password" autocomplete="current-password" aria-label="Backup recovery password"><div class="backup-password-actions"><button type="button" class="klbs-cancel-btn" data-cancel>CANCEL</button><button type="submit" class="klbs-primary-btn">CONTINUE</button></div><p class="backup-password-error" data-error role="alert" style="display:none"></p>';
         const input = panel.querySelector("input");
+        panel.querySelector("h2").textContent = title.toUpperCase();
+        const error = panel.querySelector("[data-error]");
+        if (message) {
+            error.textContent = message;
+            error.style.display = "block";
+        }
         const finish = value => { overlay.remove(); resolve(value); };
         panel.querySelector("[data-cancel]").addEventListener("click", () => finish(null));
         panel.addEventListener("submit", event => {
@@ -128,9 +134,13 @@ if (
 
 let password;
 let backup = await window.electronAPI.validateBackup(result.filePath);
+let passwordAttempted = false;
 while (backup.needsPassword) {
-    password = await requestBackupPassword();
+    password = await requestBackupPassword(
+        passwordAttempted || backup.code === "BACKUP_SAVED_PASSWORD_UNAVAILABLE" ? backup.message : ""
+    );
     if (password === null) return;
+    passwordAttempted = true;
     backup = await window.electronAPI.validateBackup(result.filePath, password);
 }
 

@@ -3,11 +3,15 @@ const path = require("path");
 const os = require("os");
 const crypto = require("crypto");
 const { Writable, Readable } = require("stream");
-const { pipeline } = require("stream/promises");
+const { once } = require("events");
 
 const PROFILE_VERSION = 1;
 const AES_STRENGTH = 3;
 let zipModulePromise;
+
+function backupError(code, message) {
+    return Object.assign(new Error(message), { code });
+}
 
 function safeUnlink(filePath) {
     try { if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch (_) {}
@@ -21,7 +25,8 @@ function createBackupEncryptionService(options = {}) {
         if (!storagePath || !fs.existsSync(storagePath)) return null;
         try {
             const profile = JSON.parse(fs.readFileSync(storagePath, "utf8"));
-            if (profile?.version !== PROFILE_VERSION || typeof profile.encryptedPassword !== "string") return null;
+            if (profile?.version !== PROFILE_VERSION || !profile.encryptedPassword ||
+                typeof profile.encryptedPassword !== "string") throw new Error("Invalid profile.");
             return profile;
         } catch (_) { throw new Error("Backup encryption settings could not be read safely."); }
     }
@@ -50,8 +55,15 @@ function createBackupEncryptionService(options = {}) {
 
     function getStatus() {
         let configured = false;
-        try { configured = Boolean(readProfile()); } catch (_) {}
-        return { configured, secureStorageAvailable: Boolean(safeStorage && safeStorage.isEncryptionAvailable()), algorithm: "WinZip AES-256" };
+        let passwordAvailable = false;
+        let passwordError = null;
+        try {
+            configured = Boolean(readProfile());
+            if (configured) passwordAvailable = Boolean(getLocalPassword());
+        } catch (error) {
+            passwordError = error.message;
+        }
+        return { configured, passwordAvailable, passwordError, secureStorageAvailable: Boolean(safeStorage && safeStorage.isEncryptionAvailable()), algorithm: "WinZip AES-256" };
     }
 
     function configureRecoveryPassword(password) {
@@ -157,40 +169,58 @@ function createBackupEncryptionService(options = {}) {
     }
 
     async function repackageZip(sourcePath, destinationPath, options = {}) {
-        const { ZipReader, ZipWriter } = await getZipModule();
+        const zip = await getZipModule();
+        const { ZipReader, ZipWriter } = zip;
         const sourceReader = new NodeFileReader(sourcePath);
         const reader = new ZipReader(sourceReader);
-        const entries = await reader.getEntries();
         const password = options.decryptPassword;
-        if (options.encryptPassword && entries.some(entry => entry.encrypted)) {
-            await reader.close();
-            throw new Error("KLBS cannot encrypt an already encrypted ZIP without first restoring it.");
-        }
-        const writer = new ZipWriter(fileWriter(destinationPath), options.encryptPassword
-            ? { password: options.encryptPassword, encryptionStrength: AES_STRENGTH, zip64: true }
-            : { zip64: true });
         const temporaryFiles = [];
+        let output;
+        let outputCreated = false;
         try {
+            const entries = await reader.getEntries();
+            if (options.encryptPassword && entries.some(entry => entry.encrypted)) {
+                throw new Error("KLBS cannot encrypt an already encrypted ZIP without first restoring it.");
+            }
+            output = fs.createWriteStream(destinationPath, { flags: "wx", mode: 0o600 });
+            await once(output, "open");
+            outputCreated = true;
+            const writer = new ZipWriter(Writable.toWeb(output), options.encryptPassword
+                ? { password: options.encryptPassword, encryptionStrength: AES_STRENGTH, zip64: true }
+                : { zip64: true });
             for (const entry of entries) {
                 if (entry.directory) continue;
                 const tempPath = path.join(os.tmpdir(), `klbs-zip-entry-${process.pid}-${crypto.randomBytes(8).toString("hex")}`);
                 temporaryFiles.push(tempPath);
                 await entry.getData(fileWriter(tempPath), password ? { password } : undefined);
                 const fileReader = new NodeFileReader(tempPath);
-                await writer.add(entry.filename, fileReader, options.encryptPassword
-                    ? { password: options.encryptPassword, encryptionStrength: AES_STRENGTH, zip64: true }
-                    : { zip64: true });
-                await fileReader.close();
+                try {
+                    await writer.add(entry.filename, fileReader, options.encryptPassword
+                        ? { password: options.encryptPassword, encryptionStrength: AES_STRENGTH, zip64: true }
+                        : { zip64: true });
+                } finally { await fileReader.close(); }
                 safeUnlink(tempPath);
                 temporaryFiles.pop();
             }
             await writer.close();
         } catch (error) {
-            safeUnlink(destinationPath);
-            if (password && /password|decrypt|authenticate|signature/i.test(String(error.message))) {
-                const passwordError = new Error("The recovery password did not open this backup. Check the password or backup file.");
-                passwordError.code = "BACKUP_PASSWORD_INVALID";
-                throw passwordError;
+            if (output) {
+                if (!output.closed) await new Promise(resolve => {
+                    output.once("close", resolve);
+                    output.destroy();
+                });
+                if (outputCreated) safeUnlink(destinationPath);
+            }
+            if (password && error.message === zip.ERR_INVALID_PASSWORD) {
+                throw backupError("BACKUP_PASSWORD_INVALID", "The recovery password was rejected for this backup.");
+            }
+            if ([zip.ERR_UNSUPPORTED_ENCRYPTION, zip.ERR_UNSUPPORTED_COMPRESSION, zip.ERR_SPLIT_ZIP_FILE].includes(error.message)) {
+                throw backupError("BACKUP_FORMAT_UNSUPPORTED", "This ZIP uses a format KLBS cannot open.");
+            }
+            if ([zip.ERR_INVALID_AUTHENTICATION_CODE, zip.ERR_INVALID_CRC32, zip.ERR_INVALID_COMPRESSED_DATA,
+                zip.ERR_INVALID_UNCOMPRESSED_SIZE, zip.ERR_BAD_FORMAT, zip.ERR_EOCDR_NOT_FOUND,
+                zip.ERR_LOCAL_FILE_HEADER_NOT_FOUND, zip.ERR_CENTRAL_DIRECTORY_NOT_FOUND].includes(error.message)) {
+                throw backupError("BACKUP_ARCHIVE_INVALID", "The ZIP is damaged or failed its integrity check.");
             }
             throw error;
         } finally {
@@ -198,6 +228,25 @@ function createBackupEncryptionService(options = {}) {
             await sourceReader.close().catch(() => {});
             for (const tempPath of temporaryFiles) safeUnlink(tempPath);
         }
+    }
+
+    async function decryptZipWithPassword(sourcePath, destinationPath, password) {
+        const candidates = [...new Set([
+            String(password),
+            String(password).normalize("NFC"),
+            String(password).normalize("NFD")
+        ])];
+        let lastPasswordError = null;
+        for (const candidate of candidates) {
+            try {
+                await repackageZip(sourcePath, destinationPath, { decryptPassword: candidate });
+                return;
+            } catch (error) {
+                if (error.code !== "BACKUP_PASSWORD_INVALID") throw error;
+                lastPasswordError = error;
+            }
+        }
+        throw lastPasswordError || new Error("The recovery password did not open this backup. Check the password or backup file.");
     }
 
     async function encryptZipFile(sourcePath, destinationPath) {
@@ -241,9 +290,15 @@ function createBackupEncryptionService(options = {}) {
         }
     }
 
-    async function withDecryptedBackup(sourcePath, password, callback) {
+    async function withDecryptedBackup(sourcePath, password, callback, { exactPassword = false } = {}) {
         if (!isEncryptedBackup(sourcePath)) return callback(sourcePath, { encrypted: false });
-        const actualPassword = password == null || password === "" ? getLocalPassword() : String(password);
+        let actualPassword = password;
+        if (actualPassword == null || actualPassword === "") {
+            try { actualPassword = getLocalPassword(); }
+            catch (_) {
+                throw backupError("BACKUP_SAVED_PASSWORD_UNAVAILABLE", "KLBS could not read the saved recovery password for this application profile. Enter the password used to create the ZIP.");
+            }
+        }
         if (!actualPassword) {
             const error = new Error("Enter the recovery password to open this backup on this computer.");
             error.code = "BACKUP_PASSWORD_REQUIRED";
@@ -251,11 +306,8 @@ function createBackupEncryptionService(options = {}) {
         }
         const temporaryPath = path.join(os.tmpdir(), `klbs-backup-open-${process.pid}-${crypto.randomBytes(8).toString("hex")}.zip`);
         try {
-            await repackageZip(sourcePath, temporaryPath, { decryptPassword: actualPassword });
-            if (!readProfile()) {
-                const encryptedPassword = safeStorage.encryptString(actualPassword).toString("base64");
-                writeProfile({ version: PROFILE_VERSION, encryptedPassword, configuredAt: new Date().toISOString(), importedAt: new Date().toISOString() });
-            }
+            if (exactPassword) await repackageZip(sourcePath, temporaryPath, { decryptPassword: actualPassword });
+            else await decryptZipWithPassword(sourcePath, temporaryPath, actualPassword);
             return await callback(temporaryPath, { encrypted: true, algorithm: "WinZip AES-256" });
         } finally { safeUnlink(temporaryPath); }
     }

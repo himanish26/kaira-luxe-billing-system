@@ -1760,6 +1760,7 @@ ipcMain.handle("stock-outward:print-receipt", async (event, token, input) => {
             items: detail.lines.map(line => ({
                 barcode: line.barcode,
                 product: line.product_name_snapshot || "Product",
+                brand: line.brand || "—",
                 sku: line.sku_snapshot || "—",
                 colour: line.colour_snapshot || "—",
                 size: line.size_snapshot || "—",
@@ -2201,7 +2202,7 @@ ipcMain.handle("stock-inward:print-receipt", async (event, token, input) => {
                 ?`MRP CHANGE · MASTER ₹${referenceMrp.toFixed(2)} → INWARD ${assignedMrps}`
                 :referenceMrp==null?`MRP ASSIGNED ${assignedMrps} · COMPARISON NOT RECORDED`
                     :`SAME AS MASTER ₹${referenceMrp.toFixed(2)} · INWARD ${assignedMrps}`;
-            return {barcode:line.barcode,product:line.product_name_snapshot||"Product",sku:line.sku_snapshot||"—",colour:line.colour_snapshot||"—",size:line.size_snapshot||"—",quantity:Number(line.posted_quantity),mrpStatus,mrpAllocations};
+            return {barcode:line.barcode,product:line.product_name_snapshot||"Product",brand:line.brand||"—",sku:line.sku_snapshot||"—",colour:line.colour_snapshot||"—",size:line.size_snapshot||"—",quantity:Number(line.posted_quantity),mrpStatus,mrpAllocations};
         }));
         const receipt={
             receiptMode:mode==="history"?"HISTORY":"IMMEDIATE",
@@ -3274,7 +3275,54 @@ ipcMain.handle("integrations:get-config", async () => {
 ipcMain.handle("integrations:get-outbox-status", async () => {
     const view = await integrationStatus.getStatusView();
     const system = await getSystemStatus();
-    return { online: Boolean(system.internet && system.internet.online), ...view };
+    const online = Boolean(system.internet && system.internet.online);
+    const email = integrationConfig.resolveEmailRuntime();
+    const dsr = integrationConfig.resolveDsrRuntime();
+    const emailReady = Boolean(email.automaticEmailBackup && email.recipients?.length && email.host && email.user && email.password && email.from);
+    const dsrReady = Boolean(dsr.endpoint && dsr.secret);
+    const items = (view.items || []).map(item => ({...item,retryable:online && item.status === "FAILED" &&
+        (item.channel === "EMAIL" ? emailReady : item.source === "LEGACY" ? reportingMode !== REPORTING_MODES.CONSOLIDATED_V2 && dsrReady : dsrReady)}));
+    return { online, ...view, items };
+});
+ipcMain.handle("integrations:retry-outbox-item", async (_event, input = {}) => {
+    const system = await getSystemStatus();
+    if (!system.internet || !system.internet.online) throw new Error("The system is offline. Retry when a connection is available.");
+    const source = String(input.source || "").toUpperCase();
+    const channel = String(input.channel || "").toUpperCase();
+    const id = Number(input.id);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("A valid delivery item is required.");
+    if (source === "LEGACY") {
+        const legacy = await new Promise((resolve,reject) => database.get("SELECT delivery_type FROM integration_outbox WHERE id=? AND status='PENDING'",[id],(error,row)=>error?reject(error):resolve(row||null)));
+        if (!legacy) throw new Error("This delivery is no longer eligible for retry.");
+        if (legacy.delivery_type === "EMAIL_DAY_CLOSING") {
+            const config = integrationConfig.resolveEmailRuntime();
+            if (!config.automaticEmailBackup || !config.recipients?.length || !config.host || !config.user || !config.password || !config.from) throw new Error("Automatic email delivery is not configured.");
+        } else {
+            const config = integrationConfig.resolveDsrRuntime();
+            if (reportingMode === REPORTING_MODES.CONSOLIDATED_V2 || !config.endpoint || !config.secret) throw new Error("Legacy DSR delivery is retired or not configured.");
+        }
+        return integrationOutbox.retryItem(id);
+    }
+    if (source !== "CONSOLIDATED" || !["SHEET","EMAIL"].includes(channel)) throw new Error("This delivery cannot be retried from the outbox.");
+    const job = await new Promise((resolve,reject) => database.get("SELECT id,closing_id,sheet_status,email_status,sheet_last_error,email_last_error,sheet_delivered_at,email_delivered_at FROM consolidated_reporting_jobs WHERE id=?",[id],(error,row)=>error?reject(error):resolve(row||null)));
+    if (!job) throw new Error("This consolidated delivery no longer exists.");
+    const status = channel === "SHEET" ? job.sheet_status : job.email_status;
+    const lastError = channel === "SHEET" ? job.sheet_last_error : job.email_last_error;
+    const deliveredAt = channel === "SHEET" ? job.sheet_delivered_at : job.email_delivered_at;
+    if (status !== "FAILED" || deliveredAt || String(lastError||"").startsWith("STALE_SUPERSEDED:")) throw new Error("This delivery is no longer eligible for retry.");
+    if (channel === "EMAIL") {
+        const config = integrationConfig.resolveEmailRuntime();
+        if (!config.automaticEmailBackup || !config.recipients?.length || !config.host || !config.user || !config.password || !config.from) throw new Error("Automatic email delivery is not configured.");
+    } else {
+        const config = integrationConfig.resolveDsrRuntime();
+        if (!config.endpoint || !config.secret) throw new Error("Daily Sales Report integration is not configured.");
+    }
+    const queued = channel === "SHEET"
+        ? await consolidatedSheetDeliveryWorker.retryForClosing(Number(job.closing_id))
+        : await consolidatedReportingEmailWorker.retryForClosing(Number(job.closing_id));
+    if (!queued.requeued) throw new Error("This delivery changed before it could be retried.");
+    const result = channel === "SHEET" ? await consolidatedSheetDeliveryWorker.processForJob(id) : await consolidatedReportingEmailWorker.processForJob(id);
+    return { success:true, source, channel, id, result };
 });
 ipcMain.handle("integrations:get-details", (event, kind, grant) => {
     if (kind === "customerCrm") {
@@ -4119,9 +4167,18 @@ ipcMain.handle(
 
     "backup:validate",
 
-    async (event, zipPath, password) => {
+    async (event, zipPath, password, verificationMode) => {
 
-        return await validateBackup(zipPath, password);
+        if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error("Backup validation request rejected.");
+        if (verificationMode === "password" && (typeof password !== "string" || !password)) {
+            return { success: false, message: "Enter a recovery password to verify it against this ZIP." };
+        }
+        const result = await validateBackup(zipPath, password, verificationMode);
+        if (verificationMode === "password" || verificationMode === "backup") {
+            const { success, needsPassword, code, message, encrypted } = result;
+            return { success, needsPassword, code, message, encrypted };
+        }
+        return result;
 
     }
 
@@ -4988,14 +5045,19 @@ ipcMain.handle(
 
 ipcMain.handle("day-closing:retry-dsr-sync", async (event, snapshotId) => {
     try {
+        const system = await getSystemStatus();
+        if (!system.internet || !system.internet.online) throw new Error("The system is offline. Retry was not started.");
         const id = Number(snapshotId);
         if (!Number.isSafeInteger(id) || id <= 0) {
             throw new Error("A valid Day Closing snapshot is required.");
         }
         if (reportingMode === REPORTING_MODES.CONSOLIDATED_V2) {
+            const emailConfiguration = integrationConfig.resolveEmailRuntime();
+            const emailConfigured = Boolean(emailConfiguration.automaticEmailBackup && emailConfiguration.recipients?.length &&
+                emailConfiguration.host && emailConfiguration.user && emailConfiguration.password && emailConfiguration.from);
             const [sheet, email] = await Promise.all([
                 consolidatedSheetDeliveryWorker.retryForClosing(id),
-                consolidatedReportingEmailWorker.retryForClosing(id)
+                emailConfigured ? consolidatedReportingEmailWorker.retryForClosing(id) : Promise.resolve({ requeued:false, code:"EMAIL_CONFIGURATION_REQUIRED" })
             ]);
             const job = await consolidatedReportingPersistence.getByClosingId(id);
             const onlineDelivery = job ? {
@@ -5006,7 +5068,9 @@ ipcMain.handle("day-closing:retry-dsr-sync", async (event, snapshotId) => {
                 success: Boolean(sheet.requeued || email.requeued),
                 onlineDelivery,
                 dsrSyncStatus: sheet.requeued || email.requeued ? "PENDING" : "FAILED",
-                dsrSyncWarning: sheet.requeued || email.requeued ? null : "No failed consolidated reporting job was requeued.",
+                dsrSyncWarning: sheet.requeued || email.requeued ? (!emailConfigured && job?.email_status === "FAILED" ? "Email retry was skipped because automatic email delivery is not configured." : null)
+                    : !emailConfigured && job?.email_status === "FAILED" ? "Email retry was skipped because automatic email delivery is not configured."
+                        : "No failed consolidated reporting job was requeued.",
                 action: "CONSOLIDATED_RETRY"
             };
         }

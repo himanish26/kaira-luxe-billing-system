@@ -86,7 +86,7 @@ async function createV15Fixture() {
     await migrateStockOutwardCompletionV16(db);
     await run(db,"CREATE TABLE supplier_master(id INTEGER PRIMARY KEY)");
     await run(db,"CREATE TABLE supplier_invoices(id INTEGER PRIMARY KEY)");
-    await run(db,"CREATE TABLE bill_items(id INTEGER PRIMARY KEY,bill_no TEXT,barcode TEXT,mrp REAL)");
+    await run(db,"CREATE TABLE bill_items(id INTEGER PRIMARY KEY,bill_no TEXT,barcode TEXT,mrp REAL,qty INTEGER)");
     await run(db,"CREATE TABLE returns(id INTEGER PRIMARY KEY,return_no TEXT)");
     await run(db,"CREATE TABLE return_items(id INTEGER PRIMARY KEY,return_id INTEGER,original_bill_item_id INTEGER,product_id INTEGER,barcode TEXT,mrp REAL,quantity INTEGER)");
     await migrateDynamicMrpV19(db);
@@ -305,8 +305,32 @@ async function main(){
         assert.equal((await processRestartService.load(emptyCancelled.movementId)).document.status,"CANCELLED","empty Cancel creates no editable or postable Draft");
         assert.equal(Number((await get(db,"SELECT COUNT(*) AS n FROM inventory_transactions")).n),ledgerBeforeEmptyCancel,"empty Cancel does not change inventory");
 
+        const bucketA=await run(db,"INSERT INTO product_mrp_buckets(product_id,mrp_paise,status,source,created_by,created_at) VALUES(4,10000,'ACTIVE','INWARD','TEST','t')");
+        const bucketB=await run(db,"INSERT INTO product_mrp_buckets(product_id,mrp_paise,status,source,created_by,created_at) VALUES(4,12000,'ACTIVE','INWARD','TEST','t')");
+        for(const [bucketId,mrp] of [[bucketA.lastID,10000],[bucketB.lastID,12000]]){
+            await run(db,"INSERT INTO inventory_transactions(product_id,barcode,transaction_type,quantity,created_at,mrp_bucket_id) VALUES(4,'ABC12345','INWARD',1,'t',?)",[bucketId]);
+            await run(db,"INSERT INTO stock_receipt_layers(bucket_id,quantity_received,unit_cost_paise,cost_basis_status,cost_source,received_at,created_by) VALUES(?,1,5000,'CAPTURED','SUPPLIER_INVOICE','t','TEST')",[bucketId]);
+        }
+        const bucketedOutward=await processRestartService.createDraft({});
+        await processRestartService.updateContext({movementId:bucketedOutward.movementId,businessDate:"2026-10-09",reason:"DAMAGE"});
+        const bucketedLine=await processRestartService.scan({movementId:bucketedOutward.movementId,barcode:"ABC12345",quantity:2});
+        const autoAllocations=await all(db,"SELECT b.mrp_paise,a.quantity FROM stock_movement_mrp_allocations a JOIN product_mrp_buckets b ON b.id=a.bucket_id WHERE a.movement_line_id=? ORDER BY b.mrp_paise",[bucketedLine.addedLineId]);
+        assert.deepEqual(autoAllocations.map(row=>[Number(row.mrp_paise),Number(row.quantity)]),[[10000,1],[12000,1]],"outward scan automatically splits requested units across MRP buckets");
+        await processRestartService.post({movementId:bucketedOutward.movementId,actor:"MANAGER"});
+        assert.equal(Number((await get(db,"SELECT SUM(quantity) AS quantity FROM inventory_transactions WHERE mrp_bucket_id=?",[bucketA.lastID])).quantity),0,"posting deducts from the first assigned MRP bucket");
+        assert.equal(Number((await get(db,"SELECT SUM(quantity) AS quantity FROM inventory_transactions WHERE mrp_bucket_id=?",[bucketB.lastID])).quantity),0,"posting deducts from the second assigned MRP bucket");
+        const insufficientBucketDraft=await processRestartService.createDraft({});
+        await processRestartService.updateContext({movementId:insufficientBucketDraft.movementId,businessDate:"2026-10-09",reason:"DAMAGE"});
+        await assert.rejects(processRestartService.scan({movementId:insufficientBucketDraft.movementId,barcode:"ABC12345",quantity:1}),error=>error.code==="STOCK_OUTWARD_MRP_INSUFFICIENT_STOCK","scan blocks when MRP-assigned stock is insufficient despite unallocated product stock");
+        assert.equal((await processRestartService.load(insufficientBucketDraft.movementId)).lines.length,0,"insufficient bucket scan rolls back the draft line");
+
         const mainSource=fs.readFileSync(path.join(__dirname,"../src/main/main.js"),"utf8");
         const printerSource=fs.readFileSync(path.join(__dirname,"../src/main/printer.js"),"utf8");
+        const outwardUi=fs.readFileSync(path.join(__dirname,"../src/renderer/modules/stockOutward.js"),"utf8");
+        assert.match(outwardUi,/STOCK_OUTWARD_MRP_INSUFFICIENT_STOCK[\s\S]*?assigned MRP buckets/,"MRP bucket shortage is explained in Stock Outward");
+        assert.match(outwardUi,/line\.brand\|\|"—"/,"Stock Outward item rows expose Product Master brand");
+        assert.match(mainSource,/brand: line\.brand \|\| "—"/,"Stock Outward print payload carries the brand");
+        assert.match(fs.readFileSync(path.join(__dirname,"../src/renderer/stock-outward-receipt.html"),"utf8"),/Brand: \$\{esc\(item\.brand\)\}/,"thermal Stock Outward receipt prints the brand");
         assert.match(mainSource,/stock-outward:enter[\s\S]*?requireSecurityGrant\(grant,\s*"INVENTORY_OUTWARD"\)/,"new workspace consumes the existing server-side Manager grant");
         assert.match(mainSource,/stock-outward:print-receipt[\s\S]*?stockOutwardService\.load[\s\S]*?printStockOutwardReceipt/,"receipt handler loads a posted document and prints it without posting");
         const printHandler=mainSource.slice(mainSource.indexOf('ipcMain.handle("stock-outward:print-receipt"'),mainSource.indexOf('ipcMain.handle("stock-inward:enter"'));

@@ -76,7 +76,7 @@
         </section>
         <h2 class="section-title">ISSUED ITEMS</h2>
         <table><thead><tr><th class="col-no">No.</th><th class="col-product">Product</th><th class="col-barcode">Item Code / Barcode</th><th class="col-variant">Colour / Size</th><th class="col-qty">Qty</th></tr></thead>
-          <tbody>${items.map((item,index)=>`<tr><td class="col-no">${index+1}</td><td><span class="product-name">${esc(item.product)}</span><span class="subline">SKU: ${esc(item.sku)}</span></td><td>${esc(item.barcode)}</td><td>${esc(item.colour)} / ${esc(item.size)}</td><td class="qty">${esc(item.quantity)}</td></tr>`).join("") || `<tr><td colspan="5">No items posted.</td></tr>`}</tbody>
+          <tbody>${items.map((item,index)=>`<tr><td class="col-no">${index+1}</td><td><span class="product-name">${esc(item.product)}</span><span class="subline">Brand: ${esc(item.brand)}</span><span class="subline">SKU: ${esc(item.sku)}</span></td><td>${esc(item.barcode)}</td><td>${esc(item.colour)} / ${esc(item.size)}</td><td class="qty">${esc(item.quantity)}</td></tr>`).join("") || `<tr><td colspan="5">No items posted.</td></tr>`}</tbody>
         </table>
         <section class="after-table">
           <div class="summary">

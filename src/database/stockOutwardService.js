@@ -112,6 +112,33 @@ function createStockOutwardService(database, options = {}) {
         }
         return available;
     }
+    async function allocateMrpForOutwardLine(lineId, productId, quantity, actor = "MANAGER") {
+        const buckets = await all(`SELECT b.id,b.mrp_paise,
+                COALESCE((SELECT SUM(t.quantity) FROM inventory_transactions t WHERE t.mrp_bucket_id=b.id),0) -
+                COALESCE((SELECT SUM(a.quantity) FROM stock_movement_mrp_allocations a
+                    JOIN stock_movement_lines l ON l.id=a.movement_line_id
+                    JOIN stock_movements m ON m.id=l.movement_id
+                    WHERE a.bucket_id=b.id AND a.posting_state='UNPOSTED' AND m.direction='OUTWARD'
+                    AND m.status='DRAFT' AND a.movement_line_id<>?),0) AS available
+            FROM product_mrp_buckets b WHERE b.product_id=? AND b.status='ACTIVE' ORDER BY b.mrp_paise,b.id`, [lineId,productId]);
+        if (!buckets.length) return;
+        const totalAvailable = buckets.reduce((sum, bucket) => sum + Math.max(0, Number(bucket.available) || 0), 0);
+        if (totalAvailable < quantity) throw new StockOutwardError(`Only ${totalAvailable} units are available across MRP stock buckets.`, "STOCK_OUTWARD_MRP_INSUFFICIENT_STOCK", { available: totalAvailable, requested: quantity });
+        let remaining = quantity;
+        const allocations = [];
+        for (const bucket of buckets) {
+            const take = Math.min(remaining, Math.max(0, Number(bucket.available) || 0));
+            if (take > 0) allocations.push({ bucketId:Number(bucket.id), mrpPaise:Number(bucket.mrp_paise), quantity:take });
+            remaining -= take;
+            if (!remaining) break;
+        }
+        const instant = now().toISOString();
+        await run("DELETE FROM stock_movement_mrp_allocations WHERE movement_line_id=? AND posting_state='UNPOSTED'", [lineId]);
+        for (const allocation of allocations) await run(`INSERT INTO stock_movement_mrp_allocations(
+            movement_line_id,bucket_id,quantity,unit_cost_paise,cost_basis_status,posting_state,created_by,created_at
+        ) VALUES(?,?,?,NULL,'UNKNOWN','UNPOSTED',?,?)`, [lineId,allocation.bucketId,allocation.quantity,String(actor || "MANAGER"),instant]);
+        await appendActivity(db,{category:"INVENTORY",action:"DYNAMIC_MRP_MOVEMENT_ALLOCATED",details:`OUTWARD ${productId}; ${allocations.map(row=>`₹${(row.mrpPaise/100).toFixed(2)} × ${row.quantity}`).join(", ")}`,user_name:String(actor||"MANAGER"),status:"SUCCESS",entity_type:"STOCK_MOVEMENT",reference_no:String(lineId),change_data:{version:1,changes:[]}},now());
+    }
     async function assertDraft(movementId) {
         const id = Number(movementId);
         if (!Number.isSafeInteger(id) || id <= 0) throw new StockOutwardError("Stock Outward document was not found.", "STOCK_OUTWARD_NOT_FOUND");
@@ -128,11 +155,11 @@ function createStockOutwardService(database, options = {}) {
         if (!doc) return null;
         const store=await activeStore();
         if(Number(doc.store_id)!==store.id)return null;
-        const lines = await all(`SELECT l.*,COALESCE(l.product_name_snapshot,'') AS product_name,
+        const lines = await all(`SELECT l.*,COALESCE(l.product_name_snapshot,'') AS product_name,COALESCE(p.brand,'') AS brand,
                 COALESCE(l.sku_snapshot,'') AS sku,COALESCE(l.colour_snapshot,'') AS colour,
                 COALESCE(l.size_snapshot,'') AS size,
                 COALESCE((SELECT SUM(it.quantity) FROM inventory_transactions it WHERE it.product_id=l.product_id),0) AS available_stock
-            FROM stock_movement_lines l WHERE l.movement_id=? ORDER BY l.id`, [id]);
+            FROM stock_movement_lines l LEFT JOIN products p ON p.id=l.product_id WHERE l.movement_id=? ORDER BY l.id`, [id]);
         const summaryLines=doc.status==="COMPLETE"?lines.filter(line=>line.posting_state==="POSTED"):lines;
         const totalUnits = summaryLines.reduce((sum, line) => sum + Number(doc.status === "COMPLETE" ? line.posted_quantity : line.recognized_quantity), 0);
         return { document: doc, lines, summary: { totalItems: new Set(summaryLines.map(line => Number(line.product_id))).size, totalUnits }, currentBusinessDate: currentDate() };
@@ -225,6 +252,7 @@ function createStockOutwardService(database, options = {}) {
                 const nextQuantity = Number(existing.recognized_quantity) + quantity;
                 await run("UPDATE stock_movement_lines SET scanned_quantity=?,recognized_quantity=?,updated_at=? WHERE id=? AND movement_id=? AND posting_state='UNPOSTED'",
                     [nextQuantity,nextQuantity,now().toISOString(),existing.id,doc.id]);
+                await allocateMrpForOutwardLine(existing.id, product.id, nextQuantity, input.actor);
                 return { ...await readDocument(doc.id), duplicate: true, duplicateLineId: existing.id, availableStock: available };
             }
             const instant = now().toISOString();
@@ -233,6 +261,7 @@ function createStockOutwardService(database, options = {}) {
                 posting_state,posted_quantity,sku_snapshot,product_name_snapshot,colour_snapshot,size_snapshot,created_at,updated_at
             ) VALUES(?,?,?, ?,?,'READY','UNPOSTED',0,?,?,?,?,?,?)`,
             [doc.id,barcode,quantity,quantity,product.id,product.sku || null,product.product_name || null,product.colour || null,product.size || null,instant,instant]);
+            await allocateMrpForOutwardLine(inserted.lastID, product.id, quantity, input.actor);
             return { ...await readDocument(doc.id), duplicate: false, addedLineId: inserted.lastID, availableStock: available };
         }));
     }
@@ -247,6 +276,7 @@ function createStockOutwardService(database, options = {}) {
             const requested = Number(other?.quantity || 0) + quantity;
             if (requested > available) throw new StockOutwardError(`Only ${available} units available for this SKU.`, "STOCK_OUTWARD_INSUFFICIENT_STOCK", { available, requested });
             await run("UPDATE stock_movement_lines SET scanned_quantity=?,recognized_quantity=?,updated_at=? WHERE id=?", [quantity,quantity,now().toISOString(),line.id]);
+            await allocateMrpForOutwardLine(line.id, line.product_id, quantity, input.actor);
             return { ...await readDocument(doc.id), availableStock: available };
         }));
     }

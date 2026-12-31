@@ -830,7 +830,7 @@ function getBackupHistory() {
 
 }
 
-async function validateBackup(zipPath, password) {
+async function validateBackup(zipPath, password, verificationMode) {
 
     try {
 
@@ -838,9 +838,14 @@ async function validateBackup(zipPath, password) {
             const result = await backupEncryption.withDecryptedBackup(
                 zipPath,
                 password,
-                readablePath => validateBackup(readablePath)
+                readablePath => validateBackup(readablePath, undefined, verificationMode === "password" ? undefined : verificationMode),
+                { exactPassword: verificationMode === "password" }
             );
             return { ...result, encrypted: true };
+        }
+
+        if (verificationMode === "password") {
+            return { success: false, message: "This ZIP is not encrypted. Choose an encrypted KLBS backup to verify its recovery password." };
         }
 
         const zip = new AdmZip(zipPath);
@@ -954,6 +959,19 @@ const settingsExists = entries.some(
 
         }
 
+        if (verificationMode === "backup") {
+            if (!zip.test()) throw new Error("The ZIP is damaged or failed its integrity check.");
+            const stagingFolder = fs.mkdtempSync(path.join(os.tmpdir(), "klbs-verify-backup-"));
+            try {
+                const entry = entries.find(item => item.entryName === "Database/billing.db");
+                const databasePath = path.join(stagingFolder, "billing.db");
+                fs.writeFileSync(databasePath, entry.getData(), { mode: 0o600, flag: "wx" });
+                await validateRestoredDatabase(databasePath);
+            } finally {
+                fs.rmSync(stagingFolder, { recursive: true, force: true });
+            }
+        }
+
         return {
 
     success: true,
@@ -976,8 +994,8 @@ const settingsExists = entries.some(
 
     catch (error) {
 
-        if (error.code === "BACKUP_PASSWORD_REQUIRED" || error.code === "BACKUP_PASSWORD_INVALID") {
-            return { success: false, needsPassword: true, encrypted: true, message: error.message };
+        if (["BACKUP_PASSWORD_REQUIRED", "BACKUP_PASSWORD_INVALID", "BACKUP_SAVED_PASSWORD_UNAVAILABLE"].includes(error.code)) {
+            return { success: false, needsPassword: true, encrypted: true, code: error.code, message: error.message };
         }
 
         return {

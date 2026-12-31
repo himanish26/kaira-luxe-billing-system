@@ -32,6 +32,10 @@ assert(/\.dc-lifecycle-scroll\s*\{[^}]*min-height:0;[^}]*overflow-y:auto;/s.test
 assert(/\.dc-lifecycle-stage\.is-pending\s*\{\s*display:none;/.test(css),
     "future stages stay hidden until their real operation starts");
 assert(ui.includes('document.body.appendChild(overlay)'));
+assert(ui.includes('"Configuration required"') && ui.includes("automatic .*email.*not configured"),
+    "missing email configuration is reported as configuration status instead of a delivery code failure");
+assert(ui.includes('id="dcOutboxOpen"') && ui.includes("getIntegrationOutboxStatus()") && ui.includes("openIntegrationOutboxDrawer(outbox)"),
+    "Day Closing shows a compact outbox summary and opens fresh delivery details in the shared drawer");
 assert(!ui.includes("dcLifecycleCancelBtn"));
 assert(ui.includes('event.key === "Escape"') && ui.includes("event.preventDefault()"));
 assert(ui.includes('payload.attemptId !== activeDayClosingAttemptId'));

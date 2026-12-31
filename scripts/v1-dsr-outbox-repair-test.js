@@ -147,9 +147,39 @@ async function staleOutboxTests() {
     await close(db);
 }
 
+async function manualRetrySafetyTests() {
+    const db = new sqlite3.Database(":memory:");
+    await run(db, `CREATE TABLE day_closing_snapshots (
+        id INTEGER PRIMARY KEY,business_date TEXT,close_sequence INTEGER,close_status TEXT,backup_reference TEXT,backup_status TEXT,
+        email_status TEXT,dsr_sync_status TEXT,dsr_synced_at TEXT,dsr_sync_error TEXT,updated_at TEXT
+    )`);
+    await run(db, `CREATE TABLE integration_outbox (
+        id INTEGER PRIMARY KEY,business_date TEXT,closing_id INTEGER,close_sequence INTEGER,delivery_type TEXT,status TEXT,
+        attempt_count INTEGER,last_attempt_at TEXT,created_at TEXT,completed_at TEXT,last_error TEXT
+    )`);
+    await run(db, "INSERT INTO day_closing_snapshots VALUES (1,'2026-09-14',1,'CLOSED','backup.zip','SUCCESS','PENDING','NOT_ATTEMPTED',NULL,NULL,'2026-09-14T00:00:00.000Z')");
+    await run(db, "INSERT INTO integration_outbox VALUES (1,'2026-09-14',1,1,'EMAIL_DAY_CLOSING','PENDING',1,'2026-09-14T11:58:00.000Z','2026-09-14T00:00:00.000Z',NULL,'previous config failure')");
+    const now = new Date("2026-09-14T12:00:00.000Z");
+    let sent = 0;
+    const base = { database:db,now:()=>now,sendEmail:async()=>{sent++;},getBackupPath:async()=>"backup.zip" };
+    const unconfigured = createIntegrationOutboxService({...base,getEmailConfiguration:async()=>({automaticEmailBackup:true,recipients:[]})});
+    await assert.rejects(unconfigured.retryItem(1),/not configured/i,"manual retry refuses unconfigured email before an attempt");
+    assert.strictEqual((await all(db,"SELECT attempt_count,status FROM integration_outbox WHERE id=1"))[0].attempt_count,1);
+    assert.strictEqual(sent,0);
+    const configured = createIntegrationOutboxService({...base,getEmailConfiguration:async()=>({automaticEmailBackup:true,recipients:["test@example.invalid"]})});
+    const retried = await configured.retryItem(1);
+    assert.strictEqual(retried.success,true);
+    assert.strictEqual(sent,1);
+    const row = (await all(db,"SELECT attempt_count,status FROM integration_outbox WHERE id=1"))[0];
+    assert.strictEqual(row.status,"SUCCESS");
+    assert.strictEqual(row.attempt_count,2,"manual retry is a distinct, counted delivery attempt");
+    await close(db);
+}
+
 (async () => {
     dsrValidationTests();
     await outboxStarvationTests();
     await staleOutboxTests();
+    await manualRetrySafetyTests();
     console.log("PASS DSR validator and outbox starvation repair tests");
 })().catch(error => { console.error(error); process.exitCode = 1; });

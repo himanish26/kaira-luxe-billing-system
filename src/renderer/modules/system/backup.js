@@ -54,6 +54,43 @@ if (typeof module !== "undefined") module.exports = {
     saveAutomaticBackupSettings
 };
 
+async function verifySelectedBackup(mode) {
+    const title = mode === "password" ? "Verify Recovery Password" : "Verify Backup";
+    try {
+        const selection = await window.electronAPI.selectRestoreFile();
+        if (selection.canceled || !selection.filePath) return;
+
+        let result;
+        if (mode === "password") {
+            result = { needsPassword: true };
+        } else {
+            result = await window.electronAPI.validateBackup(selection.filePath, undefined, mode);
+        }
+        while (result.needsPassword) {
+            const message = result.code === "BACKUP_PASSWORD_REQUIRED" ? "" : result.message;
+            const password = await requestBackupPassword(message, title);
+            if (password === null) return;
+            result = await window.electronAPI.validateBackup(selection.filePath, password, mode);
+        }
+
+        await window.electronAPI.showMessageBox({
+            type: result.success ? "info" : "error",
+            title,
+            message: result.success
+                ? (mode === "password"
+                    ? "The entered recovery password opened and authenticated this encrypted KLBS backup."
+                    : "The ZIP and its KLBS database passed validation.")
+                : result.message || "KLBS could not verify this backup."
+        });
+    } catch (_) {
+        await window.electronAPI.showMessageBox({
+            type: "error",
+            title,
+            message: "KLBS could not complete verification."
+        });
+    }
+}
+
 async function showBackupPage() {
 
     clearAutomaticBackupAuthorization();
@@ -110,6 +147,12 @@ async function showBackupPage() {
 
 </div>
 
+    <div class="settings-card" id="verifyBackupCard">
+        <div class="settings-icon">✅</div>
+        <h2>Verify Backup</h2>
+        <p>Check a ZIP and its database before restoring</p>
+    </div>
+
     <div
         class="settings-card"
         id="backupLocationCard">
@@ -151,7 +194,9 @@ async function showBackupPage() {
     <div class="settings-card" id="backupEncryptionCard">
         <div class="settings-icon">🔐</div>
         <h2>Backup Encryption</h2>
-        <p>${encryptionStatus.configured ? "AES-256 ZIP protection is enabled" : "Set a recovery password to protect backups"}</p>
+        <p>${encryptionStatus?.passwordError || (encryptionStatus?.configured && !encryptionStatus.passwordAvailable)
+            ? "The saved recovery password needs attention"
+            : encryptionStatus?.configured ? "AES-256 ZIP protection is enabled" : "Set a recovery password to protect backups"}</p>
     </div>
 
 </div>
@@ -197,6 +242,14 @@ async function showBackupPage() {
         "click",
         showRestorePage
     );
+
+    document.getElementById("verifyBackupCard").addEventListener("click", async event => {
+        const card = event.currentTarget;
+        if (card.dataset.verifying) return;
+        card.dataset.verifying = "true";
+        try { await verifySelectedBackup("backup"); }
+        finally { delete card.dataset.verifying; }
+    });
 
     document.getElementById("backupEncryptionCard").addEventListener("click", () => {
         requireAdminAuthorization("BACKUP_ENCRYPTION_SETTINGS", grant => {
@@ -339,8 +392,9 @@ alert(
 
 async function showBackupEncryptionPage(authorizationGrant) {
     const status = await window.electronAPI.getBackupEncryptionStatus();
-    const alreadyConfigured = Boolean(status?.configured);
-    if (alreadyConfigured && authorizationGrant) {
+    const needsAttention = Boolean(status?.passwordError || (status?.configured && !status.passwordAvailable));
+    const canConfigure = Boolean(status?.secureStorageAvailable && !status.configured && !needsAttention);
+    if (!canConfigure && authorizationGrant) {
         await window.electronAPI.administratorSecurity.discardGrant(
             authorizationGrant,
             "BACKUP_ENCRYPTION_SETTINGS"
@@ -355,24 +409,35 @@ async function showBackupEncryptionPage(authorizationGrant) {
         content: `
 <div class="backup-encryption-form">
     <section class="backup-encryption-panel">
-        <div class="backup-encryption-status ${alreadyConfigured ? "is-enabled" : "is-pending"}" role="status">
-            <span class="backup-encryption-status-icon" aria-hidden="true">${alreadyConfigured ? "✓" : "🔒"}</span>
+        <div class="backup-encryption-status ${status?.passwordAvailable ? "is-enabled" : "is-pending"}" role="status">
+            <span class="backup-encryption-status-icon" aria-hidden="true">${status?.passwordAvailable ? "✓" : "🔒"}</span>
             <div>
-                <strong>${alreadyConfigured ? "AES-256 protection is enabled" : "Set up backup protection"}</strong>
-                <p>${alreadyConfigured ? "New backups are protected with your recovery password." : "Choose a recovery password before creating encrypted backups."}</p>
+                <strong>${needsAttention ? "Saved recovery password unavailable" : status?.passwordAvailable ? "AES-256 protection is enabled" : "Set up backup protection"}</strong>
+                <p>${needsAttention ? "KLBS could not read the saved password for this application profile."
+                    : status?.passwordAvailable ? "New backups use the recovery password saved for this application profile."
+                    : canConfigure ? "Choose a recovery password before creating encrypted backups."
+                    : "Secure storage is unavailable for this application profile."}</p>
             </div>
         </div>
         <h2>RECOVERY PASSWORD</h2>
         <p class="backup-encryption-note">KLBS keeps the password in this computer’s secure storage. Keep a separate copy: another computer needs the same password to restore a backup. KLBS cannot recover a forgotten password.</p>
-        ${alreadyConfigured ? `<div class="backup-encryption-reminder">The recovery password is already set on this computer. Existing backups stay protected with the password used when each backup was created.</div>` : `
+        ${canConfigure ? `
         <label for="backupRecoveryPassword">Recovery password <span>At least 12 characters</span><input id="backupRecoveryPassword" type="password" autocomplete="new-password" minlength="12" /></label>
         <label for="backupRecoveryPasswordConfirm">Confirm recovery password<input id="backupRecoveryPasswordConfirm" type="password" autocomplete="new-password" minlength="12" /></label>
         <div class="backup-encryption-actions"><button class="integration-button integration-button-primary" id="saveBackupEncryption">ENABLE AES-256 PROTECTION</button></div>
-        <p id="backupEncryptionMessage" class="backup-encryption-message" role="status" aria-live="polite"></p>`}
+        <p id="backupEncryptionMessage" class="backup-encryption-message" role="status" aria-live="polite"></p>` : ""}
+        <p class="backup-encryption-note">Verify the password for a specific encrypted ZIP. Existing backups use the password set when they were created.</p>
+        <div class="backup-encryption-actions"><button class="integration-button integration-button-secondary" id="verifyRecoveryPassword">VERIFY RECOVERY PASSWORD</button></div>
     </section>
 </div>`
     });
-    if (alreadyConfigured) return;
+    document.getElementById("verifyRecoveryPassword").addEventListener("click", async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try { await verifySelectedBackup("password"); }
+        finally { button.disabled = false; }
+    });
+    if (!canConfigure) return;
     document.getElementById("saveBackupEncryption")?.addEventListener("click", async () => {
             const password = document.getElementById("backupRecoveryPassword")?.value || "";
             const confirmation = document.getElementById("backupRecoveryPasswordConfirm")?.value || "";

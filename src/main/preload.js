@@ -500,6 +500,7 @@ saveDevicePrintPreviewSettings: input => ipcRenderer.invoke("device-print-previe
 
 getIntegrationConfig: () => ipcRenderer.invoke("integrations:get-config"),
 getIntegrationOutboxStatus: () => ipcRenderer.invoke("integrations:get-outbox-status"),
+retryIntegrationOutboxItem: input => ipcRenderer.invoke("integrations:retry-outbox-item", input),
 getIntegrationDetails: (kind, grant) => ipcRenderer.invoke("integrations:get-details", kind, grant),
 saveEmailIntegration: (data, grant) => ipcRenderer.invoke("integrations:save-email", data, grant),
 saveDsrIntegration: (data, grant) => ipcRenderer.invoke("integrations:save-dsr", data, grant),
@@ -564,11 +565,12 @@ selectBackupFolder: () =>
         "backup:selectFolder"
     ),
 
-validateBackup: (zipPath, password) =>
+validateBackup: (zipPath, password, verificationMode) =>
     ipcRenderer.invoke(
         "backup:validate",
         zipPath,
-        password
+        password,
+        verificationMode
     ),
 
 resetInventory: (grant) =>

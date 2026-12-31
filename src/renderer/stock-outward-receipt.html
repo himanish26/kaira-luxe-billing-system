@@ -48,7 +48,7 @@
           <div><b>REMARKS</b>${esc(data.remarks || "—")}</div>
         </section>
         <div class="rule"></div><h2>ITEMS</h2>
-        ${items.map(item => `<article class="item"><div class="item-name">${esc(item.product)}</div><div class="sku">${esc(item.sku)}</div><div class="barcode">${esc(item.barcode)}</div><div class="item-meta"><span>${esc(item.colour)} · ${esc(item.size)}</span><strong>QTY: ${esc(item.quantity)}</strong></div></article>`).join("") || `<div>No items posted.</div>`}
+        ${items.map(item => `<article class="item"><div class="item-name">${esc(item.product)}</div><div class="sku">Brand: ${esc(item.brand)} · ${esc(item.sku)}</div><div class="barcode">${esc(item.barcode)}</div><div class="item-meta"><span>${esc(item.colour)} · ${esc(item.size)}</span><strong>QTY: ${esc(item.quantity)}</strong></div></article>`).join("") || `<div>No items posted.</div>`}
         <div class="rule"></div><h2>SUMMARY</h2>
         <section class="summary"><span>TOTAL ITEMS</span><b>${esc(data.totalItems)}</b><span>TOTAL OUTWARD UNITS</span><b>${esc(data.totalUnits)}</b></section>
         <div class="rule"></div><footer>Printed: ${esc(data.printedAt)}</footer>`;

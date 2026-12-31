@@ -144,7 +144,8 @@ function createIntegrationOutboxService(options = {}) {
         }
     }
     async function processOne(item) {
-        await run("UPDATE integration_outbox SET status='PROCESSING', attempt_count=attempt_count+1, last_attempt_at=? WHERE id=? AND status='PENDING'", [now().toISOString(), item.id]);
+        const claim = await run("UPDATE integration_outbox SET status='PROCESSING', attempt_count=attempt_count+1, last_attempt_at=? WHERE id=? AND status='PENDING'", [now().toISOString(), item.id]);
+        if (!claim.changes) return false;
         try {
             const staleReason = await getStaleReason(item);
             if (staleReason) return await markStale(item, staleReason);
@@ -156,6 +157,24 @@ function createIntegrationOutboxService(options = {}) {
             await recordActivity(item.delivery_type, "SUCCEEDED", snapshot.business_date);
             return true;
         } catch (error) { await run("UPDATE integration_outbox SET status='PENDING', last_error=? WHERE id=?", [String(error.message || "Delivery failed").replace(/https?:\/\/\S+/gi, "[ENDPOINT]").slice(0, 500), item.id]); return false; }
+    }
+    async function retryItem(id) {
+        const itemId = Number(id);
+        if (!Number.isSafeInteger(itemId) || itemId <= 0) throw new Error("A valid delivery item is required.");
+        const item = await get("SELECT * FROM integration_outbox WHERE id=?", [itemId]);
+        if (!item || item.status !== "PENDING" || !item.last_error) throw new Error("This delivery is no longer eligible for retry.");
+        const lastAttempt = item.last_attempt_at ? Date.parse(item.last_attempt_at) : NaN;
+        if (Number.isFinite(lastAttempt) && now().getTime() - lastAttempt < RETRY_COOLDOWN_MS) throw new Error("Wait at least 60 seconds after the last attempt before retrying.");
+        const staleReason = await getStaleReason(item);
+        if (staleReason) { await markStale(item, staleReason); throw new Error("This delivery belongs to a superseded or closed-day record and cannot be retried."); }
+        if (item.delivery_type === "EMAIL_DAY_CLOSING") {
+            const config = await getEmailConfiguration();
+            if (!config.automaticEmailBackup || !config.recipients?.length) throw new Error("Automatic email delivery is not configured.");
+        } else if (reportingMode === "CONSOLIDATED_V2") {
+            throw new Error("Legacy DSR delivery is retired; use the consolidated delivery item.");
+        }
+        const succeeded = await processOne(item);
+        return { success: succeeded, deliveryId: itemId };
     }
     async function drain() { if (drainInFlight) return drainInFlight; drainInFlight = (async () => { await recoverStaleProcessing(); const blockedIds = new Set(); while (true) { const excluded = [...blockedIds].map(() => "?").join(","); const item = await get(`SELECT * FROM integration_outbox WHERE status='PENDING' ${excluded ? `AND id NOT IN (${excluded})` : ""} ORDER BY business_date, id LIMIT 1`, [...blockedIds]); if (!item) break; const staleReason = await getStaleReason(item); if (staleReason) { await markStale(item, staleReason); continue; } const currentTime = now().getTime(); const lastAttemptTime = item.last_attempt_at ? Date.parse(item.last_attempt_at) : NaN; if (Number.isFinite(lastAttemptTime) && currentTime - lastAttemptTime < RETRY_COOLDOWN_MS) { blockedIds.add(item.id); continue; } if (!(await processOne(item))) blockedIds.add(item.id); } })().finally(() => { drainInFlight = null; }); return drainInFlight; }
     async function getStatusView() {
@@ -180,8 +199,9 @@ function createIntegrationOutboxService(options = {}) {
         }
         for (const item of byDate.values()) if (!item.dsrStatus) item.dsrStatus = "PENDING";
         const deliveries = [...byDate.values()].filter(item => item.emailStatus !== "SUCCESS" || item.dsrStatus !== "SUCCESS");
-        return { pendingCount: rows.filter(row => row.status !== "SUCCESS").length, deliveries };
+        return { pendingCount: rows.filter(row => row.status !== "SUCCESS" && !row.last_error).length,
+            failedCount: rows.filter(row => row.status === "PENDING" && Boolean(row.last_error)).length, deliveries };
     }
-    return { enqueue, drain, list: () => all("SELECT * FROM integration_outbox ORDER BY business_date, id"), getStatusView, retireLegacyDsrBacklog };
+    return { enqueue, drain, list: () => all("SELECT * FROM integration_outbox ORDER BY business_date, id"), retryItem, getStatusView, retireLegacyDsrBacklog };
 }
 module.exports = { createIntegrationOutboxService };
