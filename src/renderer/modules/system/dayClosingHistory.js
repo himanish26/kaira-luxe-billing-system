@@ -39,6 +39,8 @@
         const content = document.getElementById("dayClosingHistoryContent");
         const print = document.getElementById("dayClosingHistoryPrint");
         const sequence = document.getElementById("dayClosingHistorySequence");
+        const multipleClosings = selectedSnapshots.length > 1;
+        sequence.closest("label").hidden = !multipleClosings;
         const status = document.getElementById("dayClosingHistoryStatus");
         const meta = document.getElementById("dayClosingHistoryMeta");
         if (!snapshot) {
@@ -67,9 +69,8 @@
             ${section("PAYMENT CHECK", [row("Settlement Difference", snapshot.settlementDifference, true)])}
             ${section("DELIVERY / AUDIT STATUS", [row("Backup Status", snapshot.backupStatus), row("Email Status", snapshot.emailStatus), row("DSR Status", snapshot.dsrSyncStatus)])}
         </div>`;
-        sequence.innerHTML = selectedSnapshots.length > 1
+        sequence.innerHTML = multipleClosings
             ? selectedSnapshots.map(item => `<option value="${item.snapshotId}">Sequence ${item.closeSequence} — ${item.snapshotId === selectedSnapshots[0].snapshotId ? "FINAL CLOSING" : "SUPERSEDED CLOSING"}</option>`).join("") : "";
-        sequence.hidden = selectedSnapshots.length <= 1;
         sequence.value = String(snapshot.snapshotId);
     }
 
@@ -93,7 +94,7 @@
             backText: "← Day Closing", backAction: () => showDayClosingPage(),
             content: `<div class="day-closing-container dc-history-container"><div class="dc-history-toolbar">
                 <label>BUSINESS DATE <input id="dayClosingHistoryDate" type="date"></label>
-                <label>CLOSING SEQUENCE <select id="dayClosingHistorySequence" hidden></select></label>
+                <label class="dc-history-sequence" hidden>CLOSING SEQUENCE <select id="dayClosingHistorySequence"></select></label>
                 <div><span>CLOSING STATUS</span><strong id="dayClosingHistoryStatus">—</strong></div>
             </div>
             <div class="dc-history-meta" id="dayClosingHistoryMeta"></div>

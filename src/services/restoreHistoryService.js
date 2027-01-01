@@ -17,7 +17,7 @@ function createRestoreHistoryService(filePath) {
         }
     }
 
-    function record({ fileName, mode, status = "SUCCESS", message = "" }) {
+    function record({ fileName, mode, status = "SUCCESS", message = "", actor = null }) {
         const normalizedMode = RESTORE_MODES.has(mode) ? mode : "FULL";
         const normalizedStatus = status === "FAILED" ? "FAILED" : "SUCCESS";
         const entries = readEntries();
@@ -25,6 +25,7 @@ function createRestoreHistoryService(filePath) {
             fileName: path.basename(String(fileName || "Unknown backup")).slice(0, 255),
             restoreMode: normalizedMode,
             status: normalizedStatus,
+            actor: actor === "ADMINISTRATOR" ? actor : null,
             completedAt: new Date().toISOString(),
             message: String(message || "").replace(/[\r\n\0]/g, " ").slice(0, 500)
         });
@@ -55,6 +56,7 @@ function createRestoreHistoryService(filePath) {
             activity_date: `${part("day")} ${part("month")} ${part("year")}`,
             activity_time: `${part("hour").padStart(2, "0")}:${part("minute")} ${part("dayPeriod").toUpperCase()}`,
             restore_mode: entry.restoreMode,
+            actor: entry.actor === "ADMINISTRATOR" ? entry.actor : null,
             file_name: entry.fileName
         };
     }

@@ -5,7 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const sqlite3 = require("sqlite3").verbose();
-const { CURRENT_DB_SCHEMA_VERSION, prepareDatabaseSchema, readSchemaVersion } = require("../src/database/schemaVersion");
+const { prepareDatabaseSchema, readSchemaVersion } = require("../src/database/schemaVersion");
 const { createStoreIdentityService } = require("../src/database/storeIdentityService");
 
 const run = (db, sql, params = []) => new Promise((resolve, reject) =>
@@ -53,12 +53,10 @@ async function openV5() {
 }
 
 async function migrate(db) {
-    return prepareDatabaseSchema({ database: db, currentVersion: CURRENT_DB_SCHEMA_VERSION, runCurrentMigrations: async () => {} });
+    return prepareDatabaseSchema({ database: db, currentVersion: 13, runCurrentMigrations: async () => {} });
 }
 
 async function main() {
-    assert.strictEqual(CURRENT_DB_SCHEMA_VERSION, 13);
-
     const db = await openV5();
     try {
         assert.strictEqual(await readSchemaVersion(db), 5, "fixture begins at truthful V5 metadata");

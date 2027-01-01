@@ -55,16 +55,21 @@ async function child(root) {
         name: "Email Validation", mobile: "9555555555", email: "himanish26@gmail..com"
     }), /valid email/i);
     assert.strictEqual((await customers.getCustomerProfile(trimmedEmailProfile.id)).email, "store@kairaluxe.in", "rejected profile update preserves prior valid email");
-    const second = await customers.createCustomerProfile({ name: "Profile Beta", mobile: "9876543210" });
+    await assert.rejects(
+        customers.createCustomerProfile({ name: "Profile Beta", mobile: "9876543210" }),
+        /already registered/i
+    );
+    const second = await customers.createCustomerProfile({ name: "Profile Beta", mobile: "9666666666" });
     assert(first.id && second.id && first.id !== second.id);
     assert.match(first.customer_code, /^KLCUS[0-9]{6}$/);
     assert.match(second.customer_code, /^KLCUS[0-9]{6}$/);
-    assert.notStrictEqual(first.customer_code, second.customer_code, "shared mobile profiles receive separate business IDs");
+    assert.notStrictEqual(first.customer_code, second.customer_code, "different profiles receive separate business IDs");
     assert.strictEqual(second.email, "", "profile creation accepts an omitted optional email");
     assert.strictEqual((await customers.findCustomersByMobile("9000000000")).length, 0);
-    assert.strictEqual((await customers.findCustomersByMobile("9876543210")).length, 2);
+    assert.strictEqual((await customers.findCustomersByMobile("9876543210")).length, 1);
     await assert.rejects(customers.createCustomerProfile({ name: "Invalid date", mobile: "9000000000", birthday_ddmm: "31/02" }));
 
+    const buckets = new Map();
     async function addProduct(barcode, cost, variable = 0) {
         await run(db, `INSERT INTO products
             (barcode, sku, brand, category, product_name, mrp, discount, selling_price, cost_price,
@@ -72,10 +77,22 @@ async function child(root) {
             VALUES (?, ?, 'Test', 'Test', ?, 100, 0, 100, ?, 0, 50, 1, 'KL', ?)`,
             [barcode, `SKU-${barcode}`, `Product ${barcode}`, cost, variable]);
         const product = await get(db, "SELECT id FROM products WHERE barcode = ?", [barcode]);
+        if (!variable) {
+            const bucket = await run(db, `INSERT INTO product_mrp_buckets
+                (product_id, mrp_paise, status, source, created_by, created_at)
+                VALUES (?, 10000, 'ACTIVE', 'LEGACY_VERIFIED', 'TEST', ?)`, [product.id, now]);
+            buckets.set(barcode, bucket.lastID);
+            const capturedCost = cost > 0 ? Math.round(cost * 100) : null;
+            await run(db, `INSERT INTO stock_receipt_layers
+                (bucket_id, quantity_received, unit_cost_paise, cost_basis_status, cost_source, received_at, created_by)
+                VALUES (?, 50, ?, ?, ?, ?, 'TEST')`,
+            [bucket.lastID, capturedCost, capturedCost === null ? "UNKNOWN" : "CAPTURED",
+                capturedCost === null ? null : "SUPPLIER_INVOICE", now]);
+        }
         await run(db, `INSERT INTO inventory_transactions
-            (product_id, barcode, transaction_type, quantity, reference_type, reference_id, remarks, created_by, created_at)
-            VALUES (?, ?, 'OPENING', 50, 'V21-02-TEST', ?, 'Disposable test fixture', 'TEST', ?)`,
-            [product.id, barcode, barcode, now]);
+            (product_id, barcode, transaction_type, quantity, reference_type, reference_id, remarks, created_by, created_at, mrp_bucket_id)
+            VALUES (?, ?, 'OPENING', 50, 'V21-02-TEST', ?, 'Disposable test fixture', 'TEST', ?, ?)`,
+            [product.id, barcode, barcode, now, buckets.get(barcode) ?? null]);
     }
     await addProduct("COST-100", 125.50);
     await addProduct("COST-NULL", null);
@@ -83,13 +100,15 @@ async function child(root) {
     await addProduct("VARIABLE", 500, 1);
 
     function payload(billNo, overrides = {}) {
-        return {
+        const bill = {
             bill_no: billNo, bill_time: "10:00:00 AM", customer_name: "", customer_mobile: "",
             cash_amount: 100, upi_amount: 0, card_amount: 0, gift_voucher_amount: 0,
             store_credit: null, items: [{ barcode: "COST-100", qty: 1, gross_amount: 100,
                 unit_cost_paise: 1, cost_basis_status: "CAPTURED", cost_source: "FORGED", cost_method: "FORGED" }],
             ...overrides
         };
+        bill.items = bill.items.map(item => ({ ...item, mrp_bucket_id: buckets.get(item.barcode) ?? null }));
+        return bill;
     }
 
     await assert.rejects(saveBill(payload("V2102-ROLLBACK", {
@@ -107,7 +126,8 @@ async function child(root) {
     }
     assert.strictEqual((await customers.findCustomersByMobile("9000000000")).length, 0);
 
-    // Shared mobile stays ambiguous unless a profile is explicitly selected.
+    // Historical duplicate data stays ambiguous unless a profile is explicitly selected.
+    await run(db, "UPDATE customers SET mobile = ? WHERE id = ?", [first.mobile, second.id]);
     await saveBill(payload("V2102-AMBIGUOUS", { customer_name: "As Typed", customer_mobile: "9876543210" }));
     const ambiguous = await get(db, "SELECT customer_id, customer_name, customer_mobile FROM bills WHERE bill_no = 'V2102-AMBIGUOUS'");
     assert.strictEqual(ambiguous.customer_id, null);
@@ -142,7 +162,7 @@ async function child(root) {
     const captured = await get(db, "SELECT unit_cost_paise, cost_basis_status, cost_source, cost_method FROM bill_items WHERE bill_no = 'V2102-AUTO'");
     assert.deepStrictEqual(captured, {
         unit_cost_paise: 12550, cost_basis_status: "CAPTURED",
-        cost_source: "PRODUCT_MASTER", cost_method: "SALE_TIME_COST_PRICE_PAISE"
+        cost_source: "SUPPLIER_INVOICE_FIFO", cost_method: "DYNAMIC_MRP_FIFO_LAYER_PAISE"
     });
     await run(db, "UPDATE products SET cost_price = 300 WHERE barcode = 'COST-100'");
     assert.strictEqual((await get(db, "SELECT unit_cost_paise FROM bill_items WHERE bill_no = 'V2102-AUTO'")).unit_cost_paise, 12550);
@@ -150,8 +170,7 @@ async function child(root) {
 
     for (const barcode of ["COST-NULL", "COST-ZERO", "VARIABLE"]) {
         const billNo = `V2102-${barcode}`;
-        const itemGross = barcode === "VARIABLE" ? 100 : 100;
-        await saveBill(payload(billNo, { items: [{ barcode, qty: 1, gross_amount: itemGross }] }));
+        await saveBill(payload(billNo, { items: [{ barcode, qty: 1, gross_amount: 100 }] }));
     }
     for (const barcode of ["COST-NULL", "COST-ZERO"]) {
         const item = await get(db, "SELECT unit_cost_paise, cost_basis_status FROM bill_items WHERE bill_no = ?", [`V2102-${barcode}`]);
@@ -187,7 +206,7 @@ async function child(root) {
 
 if (process.argv.includes("--child")) {
     child(process.argv[process.argv.indexOf("--child") + 1]).catch(error => {
-        console.error(error.message);
+        console.error(error);
         try { require("electron").app.exit(1); } catch (_) {}
         process.exitCode = 1;
     });

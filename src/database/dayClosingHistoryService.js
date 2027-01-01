@@ -2,7 +2,8 @@ const SNAPSHOT_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 const HISTORY_SNAPSHOT_QUERY = `
     SELECT snapshot.*, job.sheet_status AS reporting_sheet_status,
-        job.sheet_delivered_at AS reporting_sheet_delivered_at
+        job.sheet_delivered_at AS reporting_sheet_delivered_at,
+        job.email_status AS reporting_email_status
     FROM day_closing_snapshots snapshot
     LEFT JOIN consolidated_reporting_jobs job ON job.closing_id = snapshot.id
 `;
@@ -51,7 +52,9 @@ function snapshotToHistory(row) {
         actualMoneyCollection: rupees(row.actual_money_collection_paise),
         storeCreditIssued: rupees(row.store_credit_issued_paise),
         settlementDifference: rupees(row.settlement_difference_paise),
-        backupStatus: row.backup_status, emailStatus: row.email_status,
+        backupStatus: row.backup_status,
+        emailStatus: row.reporting_email_status === "DELIVERED"
+            ? "SUCCESS" : (row.reporting_email_status ?? row.email_status),
         dsrSyncStatus: row.reporting_sheet_status === "DELIVERED"
             ? "SYNCED" : (row.reporting_sheet_status ?? row.dsr_sync_status),
         dsrSyncedAt: row.reporting_sheet_status == null

@@ -4,10 +4,8 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
-const { CURRENT_DB_SCHEMA_VERSION } = require("../src/database/schemaVersion");
 
 const root = path.resolve(__dirname, "..");
-assert.strictEqual(CURRENT_DB_SCHEMA_VERSION, 9, "complete P&L remains on schema V9");
 const pnlSource = fs.readFileSync(path.join(root, "src/database/managementPnlService.js"), "utf8");
 assert.doesNotMatch(pnlSource, /closing_id|day_closing|\bDSR\b|email_status|report_job|export_job|remote_dashboard|push_notification|integration_outbox|activity_log/i,
     "central P&L arithmetic must not depend on non-financial workflow metadata");

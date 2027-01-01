@@ -16,6 +16,7 @@ async function qualifyRendererDirectoryStates() {
     class Element {
         constructor(id = "") {
             this.id = id;
+            this.isConnected = true;
             this.hidden = false;
             this.disabled = false;
             this.value = "";
@@ -45,12 +46,20 @@ async function qualifyRendererDirectoryStates() {
             return result;
         }
         click() { return this.dispatch("click", {}); }
-        append(...children) { this.children.push(...children); }
+        removeEventListener(type, handler) { this.listeners[type] = (this.listeners[type] || []).filter(listener => listener !== handler); }
+        append(...children) { for (const child of children) this.insertBefore(child, null); }
+        insertBefore(child, sibling) {
+            if (child.parentElement) child.parentElement.children = child.parentElement.children.filter(item => item !== child);
+            const index = this.children.indexOf(sibling);
+            this.children.splice(index < 0 ? this.children.length : index, 0, child);
+            child.parentElement = this;
+        }
         replaceChildren(...children) { this.children = children; }
         focus() { this.focused = true; }
         setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
         setCustomValidity(message) { this.validationMessage = message; }
         setAttribute(name, value) { this.attributes[name] = value; }
+        getAttribute(name) { return this.attributes[name] ?? null; }
         removeAttribute(name) { delete this.attributes[name]; }
         querySelector(selector) { return selector.includes("customer-drawer-panel") ? elements.get("drawerPanel") : elements.get("customerDrawerBack"); }
         querySelectorAll() { return []; }
@@ -58,6 +67,7 @@ async function qualifyRendererDirectoryStates() {
         contains(element) { return element === this || this.children.some(child => child.contains?.(element)); }
     }
     const ids = [
+        "customerEventDates", "customerDrawerFooter", "customerDrawerActions", "customerDrawerActionsPlaceholder",
         "customerDirectoryView", "customerManagementProfile", "customerDirectorySearch", "customerDirectoryAdd",
         "customerDirectoryMessage", "customerDirectoryEmpty", "customerDirectoryNoResults", "customerDirectoryTableWrap",
         "customerDirectoryPagination", "customerDirectoryPrevious", "customerDirectoryNext", "customerDirectoryPageLabel",
@@ -78,7 +88,12 @@ async function qualifyRendererDirectoryStates() {
         "businessScreen", "customerProfileBackToDirectory", "customersBusinessBtn"
     ];
     const elements = new Map(ids.map(id => [id, new Element(id)]));
-    elements.get("customerProfileModal").querySelector = selector => selector.includes("customer-drawer-panel") ? elements.get("drawerPanel") : elements.get("customerDrawerBack");
+    const drawer = elements.get("customerProfileModal");
+    const drawerActions = elements.get("customerDrawerActions");
+    drawer.style.display = "none";
+    elements.get("customerDrawerFormView").append(elements.get("customerDrawerActionsPlaceholder"), drawerActions);
+    drawer.querySelector = selector => selector.includes("customer-drawer-panel")
+        ? elements.get("drawerPanel") : selector === ".customer-profile-actions" ? drawerActions : elements.get("customerDrawerBack");
     elements.get("customerDirectoryEmpty").hidden = true;
     elements.get("customerDirectoryNoResults").hidden = true;
     elements.get("customerDirectoryTableWrap").hidden = true;
@@ -100,7 +115,10 @@ async function qualifyRendererDirectoryStates() {
     elements.get("paymentScreen").style.display = "none";
     let profileCreateCalls = 0;
     const window = {
-        setTimeout(callback) { return setTimeout(callback, 0); },
+        setTimeout(callback, delayMs) {
+            if (delayMs === 280) { callback(); return 1; }
+            return setTimeout(callback, 0);
+        },
         scrollY: 37,
         scrollTo(_x, y) { this.scrollY = y; },
         getComputedStyle(element) { return { display: element.style.display || "none", visibility: "visible", opacity: "1" }; },
@@ -132,6 +150,7 @@ async function qualifyRendererDirectoryStates() {
         viewBill(billNo, context) { viewedBills.push({ billNo, context }); }
     };
     const document = {
+        body: new Element("body"),
         getElementById: id => elements.get(id) || null,
         createElement: () => new Element(),
         querySelector: () => null,
@@ -142,7 +161,14 @@ async function qualifyRendererDirectoryStates() {
         preventDefault() { this.defaultPrevented = true; }
     }
     const profileSource = fs.readFileSync(path.join(__dirname, "../src/renderer/modules/customerProfile.js"), "utf8");
-    vm.runInNewContext(profileSource, { document, window, Event: TestEvent, setTimeout, clearTimeout, requestAnimationFrame: callback => callback(), console, alert() {} });
+    window.electronAPI.createCustomerProfileForManagement = window.electronAPI.createCustomerProfile;
+    window.electronAPI.updateCustomerProfileForManagement = window.electronAPI.updateCustomerProfile;
+    const drawerContext = vm.createContext({
+        document, window, Event: TestEvent, setTimeout: callback => { callback(); return 1; },
+        clearTimeout() {}, requestAnimationFrame: callback => callback(), console, alert() {}
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../src/renderer/components/klbsDrawer.js"), "utf8"), drawerContext);
+    vm.runInContext(profileSource, drawerContext);
     let addEntry = null;
     const openSharedModal = window.openCustomerDetailsForManagement;
     window.openCustomerDetailsForManagement = (profile, onSaved) => {
@@ -273,7 +299,7 @@ async function qualifyRendererDirectoryStates() {
 
     await elements.get("customerDirectoryAdd").click();
     assert(addEntry && addEntry.profile === null && typeof addEntry.onSaved === "function", "Add Customer calls the shared modal in create mode with the management save callback");
-    assert.strictEqual(elements.get("customerProfileModal").style.display, "flex", "real shared modal becomes visible from the Customers screen");
+    assert.strictEqual(elements.get("customerProfileModal").style.display, "block", "shared drawer becomes visible from the Customers screen");
     assert.strictEqual(elements.get("profileName").focused, true, "blank manual Add opens with Name focus");
     await elements.get("customerProfileCancel").click();
     assert.strictEqual(elements.get("customerProfileModal").style.display, "none", "Cancel closes the shared modal");
@@ -331,9 +357,12 @@ async function main() {
             email: "  alpha@example.com  ", notes: "First profile"
         });
         assert.strictEqual(first.customer_code, "KLCUS000002", "the centralized generator advances to KLCUS000002 after an existing KLCUS000001 profile");
-        const second = await customers.createCustomerProfile({ name: "Shared Household Beta", mobile: "9876543210" });
-        assert.notStrictEqual(first.id, second.id, "same mobile creates independent customer IDs");
-        assert.deepStrictEqual([first.customer_code, second.customer_code], ["KLCUS000002", "KLCUS000003"], "shared-mobile profiles receive distinct sequential Customer IDs");
+        await assert.rejects(
+            customers.createCustomerProfile({ name: "Duplicate Mobile", mobile: first.mobile }),
+            /already registered/i
+        );
+        const second = await customers.createCustomerProfile({ name: "Shared Household Beta", mobile: "9776543210" });
+        assert.deepStrictEqual([first.customer_code, second.customer_code], ["KLCUS000002", "KLCUS000003"], "distinct profiles receive sequential Customer IDs");
         const concurrentProfiles = await Promise.all(Array.from({ length: 12 }, (_, index) =>
             customers.createCustomerProfile({ name: `Concurrent Profile ${index}` })
         ));
@@ -350,8 +379,8 @@ async function main() {
         );
         assert.strictEqual(first.email, "alpha@example.com", "valid email is trimmed by existing service validation");
         assert.deepStrictEqual((await customers.listCustomerDirectory({ search: "9876543210" })).rows.map(row => row.name), [
-            "Shared Household Alpha", "Shared Household Beta"
-        ], "mobile search returns all shared-mobile profiles");
+            "Shared Household Alpha"
+        ], "exact mobile search returns the registered profile");
         assert.strictEqual((await customers.listCustomerDirectory({ search: "alpha" })).rows.length, 1, "name search is case-insensitive and partial");
         assert.strictEqual((await customers.listCustomerDirectory({ search: "klcus000002" })).rows[0].customer_code, "KLCUS000002", "Customer ID search is case-insensitive");
         assert.strictEqual((await customers.listCustomerDirectory({ search: "000002" })).rows[0].id, first.id, "partial numeric Customer ID search works");
@@ -424,17 +453,17 @@ async function main() {
 
         const fixtureNames = [];
         for (let i = 0; i < 205; i += 1) {
-            const name = `Patnaik Result ${String(i).padStart(3, "0")}`;
+            const name = `Patnaik Result ${String(204 - i).padStart(3, "0")}`;
             fixtureNames.push(name);
             await customers.createCustomerProfile({ name, mobile: `8${String(i).padStart(9, "0")}` });
         }
         for (let i = 0; i < 100; i += 1) {
             await customers.createCustomerProfile({ name: `ExactlyOnePage ${String(i).padStart(3, "0")}`, mobile: `7${String(i).padStart(9, "0")}` });
         }
-        const sharedPageIds = [];
+        const mobilePrefixIds = [];
         for (let i = 0; i < 101; i += 1) {
-            const profile = await customers.createCustomerProfile({ name: `Shared Search ${String(i).padStart(3, "0")}`, mobile: "9000000001" });
-            sharedPageIds.push(profile.id);
+            const profile = await customers.createCustomerProfile({ name: `Mobile Prefix ${String(i).padStart(3, "0")}`, mobile: `91${String(i).padStart(8, "0")}` });
+            mobilePrefixIds.push(profile.id);
         }
 
         const shortSearch = await customers.listCustomerDirectory({ search: "Edited Current Name" });
@@ -447,16 +476,16 @@ async function main() {
         const patnaikPage3 = await customers.listCustomerDirectory({ search: "patnaik", page: 3, pageSize: 100 });
         assert.deepStrictEqual([patnaikPage1.totalCount, patnaikPage1.totalPages, patnaikPage1.rows.length], [205, 3, 100], "search and count happen before pagination");
         assert.deepStrictEqual([patnaikPage2.rows.length, patnaikPage3.rows.length], [100, 5]);
-        assert.strictEqual(patnaikPage1.rows[0].name, fixtureNames[0], "ordering is deterministic by name and id");
+        assert.strictEqual(patnaikPage1.rows[0].name, fixtureNames[0], "ordering is deterministic by Customer ID");
         const allPatnaik = [...patnaikPage1.rows, ...patnaikPage2.rows, ...patnaikPage3.rows];
         assert.strictEqual(new Set(allPatnaik.map(row => row.id)).size, 205, "adjacent pages have no duplicate customers");
         assert.deepStrictEqual(allPatnaik.map(row => row.name), fixtureNames, "pages contain every matching customer in deterministic order");
         const clampedPage = await customers.listCustomerDirectory({ search: "patnaik", page: 9, pageSize: 100 });
         assert.deepStrictEqual([clampedPage.page, clampedPage.rows.length], [3, 5], "out-of-range page clamps to last page");
-        const sharedPage1 = await customers.listCustomerDirectory({ search: "9000000001", page: 1, pageSize: 100 });
-        const sharedPage2 = await customers.listCustomerDirectory({ search: "9000000001", page: 2, pageSize: 100 });
-        assert.deepStrictEqual([sharedPage1.totalCount, sharedPage1.rows.length, sharedPage2.rows.length], [101, 100, 1], "shared mobile matches span database pages");
-        assert.deepStrictEqual([...sharedPage1.rows, ...sharedPage2.rows].map(row => row.id), sharedPageIds, "all shared-mobile profiles remain independent across pages");
+        const mobilePrefixPage1 = await customers.listCustomerDirectory({ search: "910000", page: 1, pageSize: 100 });
+        const mobilePrefixPage2 = await customers.listCustomerDirectory({ search: "910000", page: 2, pageSize: 100 });
+        assert.deepStrictEqual([mobilePrefixPage1.totalCount, mobilePrefixPage1.rows.length, mobilePrefixPage2.rows.length], [101, 100, 1], "mobile prefix matches span database pages");
+        assert.deepStrictEqual([...mobilePrefixPage1.rows, ...mobilePrefixPage2.rows].map(row => row.id), mobilePrefixIds, "all mobile prefix matches remain independent across pages");
 
         await run(db, `INSERT INTO customers (customer_code, name, active, created_at, updated_at)
             VALUES ('KLCUS999999', 'Sequence Exhaustion Fixture', 1, '2026-01-01', '2026-01-01')`);
@@ -510,7 +539,7 @@ async function main() {
         assert.match(management, /Showing \$\{first[\s\S]*?of \$\{directoryTotalCount[\s\S]*?customers/);
         assert.match(management, /previous\.disabled = directoryPage <= 1/);
         assert.match(management, /next\.disabled = directoryPage >= directoryTotalPages/);
-        assert.match(customerServiceSource, /async function listCustomerDirectory\(options = \{\}\)[\s\S]*?SELECT COUNT\(\*\) AS total_count FROM customers c \$\{where\}[\s\S]*?LEFT JOIN bills b ON b\.customer_id = c\.id[\s\S]*?GROUP BY c\.id[\s\S]*?ORDER BY c\.name COLLATE NOCASE, c\.id[\s\S]*?LIMIT \? OFFSET \?/);
+        assert.match(customerServiceSource, /async function listCustomerDirectory\(options = \{\}\)[\s\S]*?SELECT COUNT\(\*\) AS total_count FROM customers c \$\{where\}[\s\S]*?LEFT JOIN bills b ON b\.customer_id = c\.id[\s\S]*?GROUP BY c\.id[\s\S]*?ORDER BY c\.customer_code COLLATE NOCASE ASC, c\.id ASC[\s\S]*?LIMIT \? OFFSET \?/);
         assert.match(customerServiceSource, /LOWER\(COALESCE\(c\.customer_code, ''\)\) LIKE \?/);
         assert.match(customerServiceSource, /totalPages = Math\.max\(1, Math\.ceil\(totalCount \/ pageSize\)\)/);
         assert.match(customerServiceSource, /async function getCustomerPurchaseHistoryPage\(id, options = \{\}\)[\s\S]*?COUNT\(\*\) AS total_count FROM bills WHERE customer_id = \?[\s\S]*?ORDER BY bill_date DESC, id DESC[\s\S]*?LIMIT \? OFFSET \?/);

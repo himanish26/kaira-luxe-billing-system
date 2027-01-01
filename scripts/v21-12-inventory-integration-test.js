@@ -57,6 +57,7 @@ async function main(){
         await run(db,"UPDATE stock_movement_sequences SET next_movement_number=1 WHERE id=1");
         await migrateDynamicMrpV19(db);
         await migrateStockInwardInvoiceV20(db);
+        await run(db,"ALTER TABLE stock_movement_invoice_lines ADD COLUMN brand TEXT");
         await migrateDynamicMrpReceiptAuditV26(db);
         await run(db,"UPDATE klbs_schema_metadata SET schema_version=20 WHERE id=1");
 

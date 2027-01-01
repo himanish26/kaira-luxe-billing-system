@@ -5,6 +5,11 @@ const { getBusinessDate } = require("./businessDate");
 const REASONS = new Set(["DAMAGE", "SUPPLIER_RETURN", "ADJUSTMENT"]);
 const MAX_DOCUMENT_NUMBER = 999999;
 const deletionAuthorizations = new WeakSet();
+const OUTWARD_HISTORY_STORE_FILTER = `(m.store_id=? OR (
+    m.store_id IS NULL AND m.status='COMPLETE'
+    AND m.idempotency_key='INVENTORY_RESET:' || m.movement_no
+    AND (SELECT COUNT(*) FROM stores)=1
+))`;
 
 function createStockOutwardDeletionAuthorization() {
     const authorization = Object.freeze({ purpose: "STOCK_OUTWARD_DELETE" });
@@ -151,10 +156,10 @@ function createStockOutwardService(database, options = {}) {
     }
     async function readDocument(movementId) {
         const id = Number(movementId);
-        const doc = await get("SELECT * FROM stock_movements WHERE id=? AND direction='OUTWARD'", [id]);
+        const store = await activeStore();
+        const doc = await get(`SELECT m.* FROM stock_movements m
+            WHERE m.id=? AND m.direction='OUTWARD' AND ${OUTWARD_HISTORY_STORE_FILTER}`, [id, store.id]);
         if (!doc) return null;
-        const store=await activeStore();
-        if(Number(doc.store_id)!==store.id)return null;
         const lines = await all(`SELECT l.*,COALESCE(l.product_name_snapshot,'') AS product_name,COALESCE(p.brand,'') AS brand,
                 COALESCE(l.sku_snapshot,'') AS sku,COALESCE(l.colour_snapshot,'') AS colour,
                 COALESCE(l.size_snapshot,'') AS size,
@@ -303,7 +308,7 @@ function createStockOutwardService(database, options = {}) {
         const pageSize = Number.isFinite(pageSizeRaw) ? Math.min(Math.max(pageSizeRaw,1),100) : 50;
         const keyword = String(options.keyword || "").trim().slice(0,200).toLowerCase();
         const escaped = keyword.replace(/[\\%_]/g, "\\$&");
-        const where = `m.direction='OUTWARD' AND m.store_id=? AND m.status IN ('COMPLETE','CANCELLED') AND
+        const where = `m.direction='OUTWARD' AND ${OUTWARD_HISTORY_STORE_FILTER} AND m.status IN ('COMPLETE','CANCELLED') AND
             (?='' OR LOWER(m.movement_no) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(m.reason,'')) LIKE ? ESCAPE '\\' OR
              LOWER(m.business_date) LIKE ? ESCAPE '\\' OR EXISTS(SELECT 1 FROM stock_movement_lines l WHERE l.movement_id=m.id AND LOWER(l.barcode) LIKE ? ESCAPE '\\'))`;
         const search = `%${escaped}%`;

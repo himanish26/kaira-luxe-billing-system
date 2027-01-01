@@ -34,9 +34,17 @@ class Element {
     setCustomValidity(message) { this.validationMessage = message; }
     setAttribute(name, value) { this.attributes[name] = value; }
     removeAttribute(name) { delete this.attributes[name]; }
+    getAttribute(name) { return this.attributes[name] ?? null; }
+    removeEventListener(name, callback) { this.listeners[name] = (this.listeners[name] || []).filter(listener => listener !== callback); }
     focus() { this.focused = true; activeElement = this; }
     replaceChildren(...children) { this.children = []; this.append(...children); }
     append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } }
+    insertBefore(child, sibling) {
+        if (child.parentElement) child.parentElement.children = child.parentElement.children.filter(item => item !== child);
+        const position = this.children.indexOf(sibling);
+        this.children.splice(position < 0 ? this.children.length : position, 0, child);
+        child.parentElement = this;
+    }
     querySelector(selector) { return selector.includes("customer-drawer-panel") ? elements.get("drawerPanel") : null; }
     querySelectorAll() { return focusables; }
     getClientRects() { return this.hidden ? [] : [{}]; }
@@ -50,6 +58,7 @@ class TestEvent {
 }
 
 const ids = [
+    "customerDrawerFooter", "customerDrawerActions", "customerDrawerActionsPlaceholder", "customerEventDates",
     "customerMobile", "customerName", "newBillScreen", "selectedCustomerProfileId", "customerProfileTitle", "profileName", "profileMobile",
     "drawerPanel", "customerDrawerBack", "customerDrawerBody", "customerDrawerChooser", "customerDrawerChoices", "customerDrawerNewChoice", "customerDrawerProfileView", "customerDrawerFormView", "customerDrawerEdit", "customerDrawerError", "customerDrawerHelper", "drawerCustomerName", "drawerCustomerCode", "drawerCustomerMobile", "drawerBirthdayLabel", "drawerAnniversaryLabel", "drawerBirthday", "drawerAnniversary", "drawerEmail", "drawerNotes", "drawerBillCount", "drawerSpend", "drawerLastVisit", "drawerAverage", "drawerCustomerEvents", "drawerCustomerEventText", "drawerStoreCreditSection", "drawerStoreCreditEmpty", "drawerStoreCreditAmount", "drawerStoreCreditValidity", "drawerStoreCreditReference", "drawerStoreCreditOnly", "drawerCreditOnlyAmount", "drawerCreditOnlyValidity", "drawerCreditOnlyReference", "drawerPurchaseEmpty", "drawerPurchaseTableWrap", "drawerPurchaseRows", "drawerPurchasePagination", "drawerPurchaseControls", "drawerPurchaseRange", "drawerPurchasePage", "drawerPurchasePrevious", "drawerPurchaseNext", "drawerPurchaseJump",
     "profileBirthday", "profileAnniversary", "profileEmail", "profileNotes", "customerProfileModal",
@@ -57,9 +66,13 @@ const ids = [
     "customerChooserModal", "customerChooserList", "customerChooserNew", "customerChooserCancel", "barcodeInput"
 ];
 const elements = new Map(ids.map(id => [id, new Element(id)]));
-elements.get("customerProfileModal").querySelector = selector => selector.includes("customer-drawer-panel") ? elements.get("drawerPanel") : elements.get("customerDrawerBack");
+const drawerActions = elements.get("customerDrawerActions");
+elements.get("customerDrawerFormView").append(elements.get("customerDrawerActionsPlaceholder"), drawerActions);
+elements.get("customerProfileModal").querySelector = selector => selector.includes("customer-drawer-panel")
+    ? elements.get("drawerPanel") : selector === ".customer-profile-actions" ? drawerActions : elements.get("customerDrawerBack");
 elements.get("newBillScreen").style.display = "block";
 const document = {
+    body: new Element("body"),
     getElementById: id => elements.get(id) || null,
     createElement: () => new Element(),
 };
@@ -69,6 +82,7 @@ let customerLookupCalls = 0;
 let profileToLoad = null;
 let lastSavedProfileData = null;
 const window = { setTimeout: callback => { callback(); return 1; }, electronAPI: {
+    administratorSecurity: { async hasProtectedWorkspace() { return true; } },
     findCustomersByMobile: async () => { customerLookupCalls += 1; return []; },
     getCustomerProfile: async () => profileToLoad,
     getCustomerManagementProfile: async () => profileToLoad,
@@ -86,6 +100,7 @@ document.querySelector = () => null;
 document.addEventListener = () => {};
 const context = { document, window, Event: TestEvent, requestAnimationFrame: callback => { pendingAnimationFrames.push(callback); return pendingAnimationFrames.length; }, setTimeout: callback => { callback(); return 1; }, clearTimeout() {}, console, alert() {} };
 vm.createContext(context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, "../src/renderer/components/klbsDrawer.js"), "utf8"), context);
 const source = fs.readFileSync(path.join(__dirname, "../src/renderer/modules/customerProfile.js"), "utf8");
 vm.runInContext(source, context, { filename: "customerProfile.js" });
 
@@ -250,7 +265,7 @@ assert.match(appSource, /window\.abandonNewBillSession = clearCurrentBill/, "nav
 const shortcutsSource = fs.readFileSync(path.join(__dirname, "../src/renderer/modules/shortcuts.js"), "utf8");
 assert.match(shortcutsSource, /function abandonNewBillDraftBeforeNavigation\([\s\S]*?window\.abandonNewBillSession\?\.\(\)/, "shortcut navigation abandons a draft before leaving New Bill");
 const billingCss = fs.readFileSync(path.join(__dirname, "../src/renderer/styles/billing.css"), "utf8");
-assert(billingCss.includes("#customerProfileModal .modal-content.customer-profile-dialog{box-sizing:border-box;width:min(960px,calc(100vw - 48px))"), "customer details overrides the shared 420px modal with a 960px desktop target");
+assert(billingCss.includes("#customerProfileModal:not(.klbs-drawer-open):not(.klbs-drawer-closing) .modal-content.customer-profile-dialog{box-sizing:border-box;width:min(960px,calc(100vw - 48px))"), "customer details overrides the shared 420px modal with a 960px desktop target");
 assert(billingCss.includes("height:510px;min-height:0;max-height:calc(100vh - 48px)"), "customer details desktop height is stable at approximately 500px");
 assert(!billingCss.includes("aspect-ratio:16/9"), "compact modal does not retain the fixed 540px 16:9 height");
 assert(billingCss.includes("grid-template-columns:repeat(2,minmax(0,1fr));column-gap:32px"), "desktop form uses two wide columns");

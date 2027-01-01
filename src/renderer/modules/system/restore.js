@@ -77,7 +77,7 @@ async function showRestorePage() {
     }
 
     const lastRestoreText = lastRestore
-        ? `LAST RESTORE - ${lastRestore.activity_date}, ${lastRestore.activity_time}${lastRestore.restore_mode ? ` • ${lastRestore.restore_mode.replaceAll("_", " ")}` : ""}`
+        ? `LAST RESTORE - ${lastRestore.activity_date}, ${lastRestore.activity_time}${lastRestore.restore_mode ? ` • ${lastRestore.restore_mode.replaceAll("_", " ")}` : ""}${lastRestore.actor === "ADMINISTRATOR" ? " • Administrator" : ""}`
         : "LAST RESTORE - History unavailable";
 
     renderSettingsPage({

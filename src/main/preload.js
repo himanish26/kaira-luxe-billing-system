@@ -683,27 +683,11 @@ downloadUpdate: grant =>
 
     ),
 
-onDownloadProgress: (
-
-    callback
-
-) =>
-
-    ipcRenderer.on(
-
-        "update-download-progress",
-
-        (
-
-            event,
-
-            progress
-
-        ) =>
-
-            callback(progress)
-
-    ),
+onDownloadProgress: callback => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on("update-download-progress", listener);
+    return () => ipcRenderer.removeListener("update-download-progress", listener);
+},
 
 launchInstaller: grant =>
 

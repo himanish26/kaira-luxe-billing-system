@@ -36,11 +36,11 @@ async function main() {
     const insertJob = `INSERT INTO consolidated_reporting_jobs (
         closing_id, business_date, close_sequence, contract_version, snapshot_version,
         payload_json, payload_hash, report_status, data_quality_status, created_at,
-        sheet_status, sheet_delivered_at
+        sheet_status, sheet_delivered_at, email_status
     ) VALUES (?, '2026-09-13', ?, 2, 1, '{}', 'fixture', 'FINAL', 'COMPLETE',
-        '2026-09-13T12:00:00.000Z', ?, ?)`;
-    await run(db, insertJob, [2, 1, "FAILED", null]);
-    await run(db, insertJob, [3, 2, "DELIVERED", deliveredAt]);
+        '2026-09-13T12:00:00.000Z', ?, ?, ?)`;
+    await run(db, insertJob, [2, 1, "FAILED", null, "FAILED"]);
+    await run(db, insertJob, [3, 2, "DELIVERED", deliveredAt, "PENDING"]);
 
     const service = createDayClosingHistoryService({ database: db });
     const before = (await get(db, "SELECT total_changes() AS count")).count;
@@ -48,6 +48,7 @@ async function main() {
     const snapshots = await service.listSnapshotsForDate("2026-09-13");
     assert.deepStrictEqual(snapshots.map(item => item.closeSequence), [2, 1]);
     assert.deepStrictEqual(snapshots.map(item => item.dsrSyncStatus), ["SYNCED", "FAILED"]);
+    assert.deepStrictEqual(snapshots.map(item => item.emailStatus), ["PENDING", "FAILED"]);
     assert.strictEqual(snapshots[0].dsrSyncedAt, deliveredAt);
     assert.strictEqual(snapshots[1].dsrSyncedAt, null);
     const latest = await service.getLatestSnapshotForDate("2026-09-13");
@@ -57,6 +58,7 @@ async function main() {
     const legacy = await service.getSnapshot(1);
     assert.strictEqual(legacy.netBilling, 4);
     assert.strictEqual(legacy.dsrSyncStatus, "SYNCED");
+    assert.strictEqual(legacy.emailStatus, "SUCCESS");
     assert.deepStrictEqual(await service.listSnapshotsForDate("2026-09-12"), []);
     const after = (await get(db, "SELECT total_changes() AS count")).count;
     assert.strictEqual(after, before, "history reads must not change the database");

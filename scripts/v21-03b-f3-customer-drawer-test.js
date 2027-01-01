@@ -155,7 +155,7 @@ async function main() {
     assert.match(html, /placeholder="Search by name, mobile or Customer ID"/);
 
     const ids = [
-        "customerMobile","customerName","selectedCustomerProfileId","customerProfileOpen","newBillScreen","customersScreen","barcodeInput","customerProfileModal","drawerPanel","customerProfileTitle","customerDrawerBack","customerDrawerBody","customerDrawerFooter","customerDrawerActionsPlaceholder","customerDrawerActions","customerDrawerFormView","customerDrawerChooser","customerDrawerChoices","customerDrawerNewChoice","customerDrawerProfileView","customerProfileValidation","customerProfileSave","customerProfileCancel","customerDrawerError","profileName","profileMobile","profileBirthday","profileAnniversary","profileEmail","profileNotes","customerDrawerHelper","drawerCustomerName","drawerCustomerCode","drawerCustomerMobile","drawerBirthdayLabel","drawerAnniversaryLabel","drawerBirthday","drawerAnniversary","drawerEmail","drawerNotes","drawerBillCount","drawerSpend","drawerLastVisit","drawerAverage","drawerCustomerEvents","drawerCustomerEventText","drawerStoreCreditSection","drawerStoreCreditEmpty","drawerStoreCreditAmount","drawerStoreCreditValidity","drawerStoreCreditReference","drawerStoreCreditOnly","drawerCreditOnlyAmount","drawerCreditOnlyValidity","drawerCreditOnlyReference","drawerPurchaseEmpty","drawerPurchaseTableWrap","drawerPurchaseRows","drawerPurchasePagination","drawerPurchaseControls","drawerPurchaseRange","drawerPurchasePage","drawerPurchasePrevious","drawerPurchaseNext","drawerPurchaseJump","customerDrawerEdit","customerProfileCancel"
+        "customerEventDates","customerMobile","customerName","selectedCustomerProfileId","customerProfileOpen","newBillScreen","customersScreen","barcodeInput","customerProfileModal","drawerPanel","customerProfileTitle","customerDrawerBack","customerDrawerBody","customerDrawerFooter","customerDrawerActionsPlaceholder","customerDrawerActions","customerDrawerFormView","customerDrawerChooser","customerDrawerChoices","customerDrawerNewChoice","customerDrawerProfileView","customerProfileValidation","customerProfileSave","customerProfileCancel","customerDrawerError","profileName","profileMobile","profileBirthday","profileAnniversary","profileEmail","profileNotes","customerDrawerHelper","drawerCustomerName","drawerCustomerCode","drawerCustomerMobile","drawerBirthdayLabel","drawerAnniversaryLabel","drawerBirthday","drawerAnniversary","drawerEmail","drawerNotes","drawerBillCount","drawerSpend","drawerLastVisit","drawerAverage","drawerCustomerEvents","drawerCustomerEventText","drawerStoreCreditSection","drawerStoreCreditEmpty","drawerStoreCreditAmount","drawerStoreCreditValidity","drawerStoreCreditReference","drawerStoreCreditOnly","drawerCreditOnlyAmount","drawerCreditOnlyValidity","drawerCreditOnlyReference","drawerPurchaseEmpty","drawerPurchaseTableWrap","drawerPurchaseRows","drawerPurchasePagination","drawerPurchaseControls","drawerPurchaseRange","drawerPurchasePage","drawerPurchasePrevious","drawerPurchaseNext","drawerPurchaseJump","customerDrawerEdit","customerProfileCancel"
     ];
     const elements = new Map(ids.map(id => [id, new Element(id)]));
     globalThis.__elements = elements;
@@ -189,6 +189,7 @@ async function main() {
     let writes = 0; let billReads = 0; let viewed = 0; let profileLoadError = false;
     const window = {
         electronAPI: {
+            administratorSecurity: { async hasProtectedWorkspace() { return true; } },
             async findCustomersByMobile() { return profilesByMobile; },
             async getCustomerProfile() { return profile; },
             async getCustomerManagementProfile() { if (profileLoadError) throw new Error("Profile read failed"); return profile; },
@@ -201,6 +202,8 @@ async function main() {
         getComputedStyle: element => ({ display: element.style.display, visibility: "visible", opacity: "1" }),
         setTimeout(fn) { fn(); return 1; }
     };
+    window.electronAPI.createCustomerProfileForManagement = window.electronAPI.createCustomerProfile;
+    window.electronAPI.updateCustomerProfileForManagement = window.electronAPI.updateCustomerProfile;
     const listeners = {};
     document.addEventListener = (type, fn) => { (listeners[type] ||= []).push(fn); };
     const context = { document, window, Event: class { constructor(type, options = {}) { this.type = type; Object.assign(this, options); } }, requestAnimationFrame: fn => fn(), setTimeout: fn => { fn(); return 1; }, clearTimeout() {}, console, Date };

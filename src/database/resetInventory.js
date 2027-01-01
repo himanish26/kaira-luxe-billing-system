@@ -1,6 +1,9 @@
 "use strict";
 
 const db = require("./database");
+const { getBusinessDate } = require("./businessDate");
+const { createStoreIdentityService } = require("./storeIdentityService");
+const storeIdentity = createStoreIdentityService(db);
 const { logInventoryReset } = require("./logService");
 
 function run(sql, params = []) {
@@ -44,7 +47,7 @@ async function consumeBucketLayers(transactionId, bucketId, quantity, movementAl
 async function resetInventory() {
     const now = new Date();
     const instant = now.toISOString();
-    const businessDate = instant.slice(0, 10);
+    const businessDate = getBusinessDate(now);
     let movementNo = null;
 
     try {
@@ -84,16 +87,24 @@ async function resetInventory() {
 
         const allocatedBuckets = bucketRows.filter(row => Number(row.quantity) > 0);
         if (allocatedBuckets.length) {
-            const sequence = await get("SELECT next_movement_number FROM stock_movement_sequences WHERE id=1");
+            const store = await storeIdentity.getCurrentStore();
+            const sequence = await get(`SELECT next_movement_number, (
+                SELECT COALESCE(MAX(CAST(substr(movement_no,6) AS INTEGER)),0)
+                FROM stock_movements WHERE direction='OUTWARD'
+                    AND movement_no GLOB 'KLOUT[0-9][0-9][0-9][0-9][0-9][0-9]'
+            ) AS last_outward_number FROM stock_movement_sequences WHERE id=1`);
             if (!sequence) throw new Error("Cannot reset safely: stock movement number sequence is unavailable.");
-            const number = Number(sequence.next_movement_number);
-            if (!Number.isSafeInteger(number) || number < 1) throw new Error("Cannot reset safely: stock movement number sequence is invalid.");
+            const next = Number(sequence.next_movement_number);
+            if (!Number.isSafeInteger(next) || next < 1) throw new Error("Cannot reset safely: stock movement number sequence is invalid.");
+            const number = Math.max(next, Number(sequence.last_outward_number) + 1);
+            if (number > 999999) throw new Error("Cannot reset safely: Stock Outward number sequence is exhausted.");
             movementNo = `KLOUT${String(number).padStart(6, "0")}`;
-            await run("UPDATE stock_movement_sequences SET next_movement_number=? WHERE id=1 AND next_movement_number=?", [number + 1, number]);
+            await run("UPDATE stock_movement_sequences SET next_movement_number=? WHERE id=1 AND next_movement_number=?", [number + 1, next]);
             await run(`INSERT INTO stock_movements
-                (movement_no,direction,status,business_date,reason,remarks,idempotency_key,created_by,created_at,updated_at)
-                VALUES(?,'OUTWARD','DRAFT',?,'ADJUSTMENT','History-preserving inventory rebaseline','INVENTORY_RESET:'||?, 'ADMINISTRATOR',?,?)`,
-                [movementNo, businessDate, movementNo, instant, instant]);
+                (movement_no,direction,status,store_id,store_code_snapshot,store_name_snapshot,
+                 business_date,reason,remarks,idempotency_key,created_by,created_at,updated_at)
+                VALUES(?,'OUTWARD','DRAFT',?,?,?,?,'ADJUSTMENT','History-preserving inventory rebaseline','INVENTORY_RESET:'||?, 'ADMINISTRATOR',?,?)`,
+                [movementNo, store.id, store.storeCode, store.storeName, businessDate, movementNo, instant, instant]);
             const movement = await get("SELECT id FROM stock_movements WHERE movement_no=?", [movementNo]);
 
             for (const [productId, productBuckets] of bucketsByProduct.entries()) {

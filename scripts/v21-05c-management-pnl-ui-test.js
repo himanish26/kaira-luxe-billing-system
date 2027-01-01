@@ -206,6 +206,6 @@ assert(!/position\s*:\s*sticky/.test(qualityCss), "Data Quality strip is not sti
 assert.match(css, /overflow:\s*auto/);
 assert.match(renderer, /management-pnl-group-toggle/);
 assert.match(app, /accountingExpenseTrackerBtn[\s\S]*openExpenseTracker/);
-assert.match(app, /accountingSupplierAccountsBtn[^\n]*showComingSoon\("Supplier \/ Distributor Accounts"\)/);
+assert.match(app, /accountingSupplierAccountsBtn[^\n]*window\.openSupplierAccounts\?\.\(\)/);
 
 console.log("V21-05C5 Management P&L matrix freeze/scroll/expand contracts: PASS");

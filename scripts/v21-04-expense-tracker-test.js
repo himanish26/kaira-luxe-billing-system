@@ -7,7 +7,7 @@ const path = require("path");
 const sqlite3 = require("sqlite3").verbose();
 const ExcelJS = require("exceljs");
 const {
-    CURRENT_DB_SCHEMA_VERSION, prepareDatabaseSchema, readSchemaVersion,
+    prepareDatabaseSchema, readSchemaVersion,
     migrateBusinessSegmentColumns, migrateVariableValueBillingFoundation, migrateV5Foundation
 } = require("../src/database/schemaVersion");
 const {
@@ -91,7 +91,7 @@ async function initializeV6Database(db) {
 }
 
 async function assertV15FixtureSchema(db) {
-    assert.strictEqual(await readSchemaVersion(db), CURRENT_DB_SCHEMA_VERSION);
+    assert.strictEqual(await readSchemaVersion(db), 15);
     const movementColumns = await all(db, "PRAGMA table_info(stock_movements)");
     const movementColumnNames = movementColumns.map(column => column.name);
     for (const name of ["direction", "store_id", "supplier_invoice_id", "archived_at", "archived_by"]) {
@@ -127,9 +127,9 @@ async function makeDb() {
     const legacy = await run(db, `INSERT INTO expenses
         (expense_date,category,particulars,amount_paise,payment_mode,business_segment,entered_by,created_at,updated_at)
         VALUES ('2026-09-30','Rent','Legacy Rent',10000,'Cash','COMMON','OPERATOR','old','old')`);
-    await prepareDatabaseSchema({ database: db, runCurrentMigrations: () => runCurrentMigrations(db) });
+    await prepareDatabaseSchema({ database: db, currentVersion: 15, runCurrentMigrations: () => runCurrentMigrations(db) });
     assert.strictEqual(legacy.lastID, 1);
-    assert.strictEqual(await readSchemaVersion(db), CURRENT_DB_SCHEMA_VERSION,
+    assert.strictEqual(await readSchemaVersion(db), 15,
         "the isolated V6 fixture completes the registered V7→V15 migrations");
     await assertV15FixtureSchema(db);
     assert.deepStrictEqual(await all(db, `SELECT name FROM sqlite_master WHERE type='table'
@@ -148,7 +148,6 @@ function validEntry(overrides = {}) {
 }
 
 async function main() {
-    assert.strictEqual(CURRENT_DB_SCHEMA_VERSION, 15);
     assert.deepStrictEqual(EXPENSE_HEADERS, EXPECTED_HEADERS);
     assert.deepStrictEqual(getExpenseTrackerOptions(), {
         expenseHeaders: EXPECTED_HEADERS,
@@ -238,7 +237,7 @@ async function main() {
     });
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "klbs-v21-04-expense-test-"));
     try {
-        assert.strictEqual(await readSchemaVersion(db), CURRENT_DB_SCHEMA_VERSION);
+        assert.strictEqual(await readSchemaVersion(db), 15);
         assert.deepStrictEqual(await all(db, "PRAGMA foreign_key_check"), []);
         const legacy = await get(db, "SELECT category, expense_code, batch_id, store_id FROM expenses WHERE id=1");
         assert.deepStrictEqual(legacy, { category: "Rent", expense_code: null, batch_id: null, store_id: null },
@@ -391,7 +390,7 @@ async function main() {
         assert.match(renderer, /expenseHistoryPageJump"\)\.disabled = !hasRows/);
         assert.match(renderer, /expenseHistoryPrevious"\)\.disabled = true[\s\S]*?expenseHistoryNext"\)\.disabled = true/);
         assert.match(renderer, /getPostedExpenseHistory\(options\)[\s\S]*?exportPostedExpenseHistory\(historyOptions\(\)\)/);
-        assert.match(mainSource, /requireSecurityGrant\(grant, "EXPENSE_POST"\)/);
+        assert.match(mainSource, /ipcMain\.handle\("expenses:post-batch"[\s\S]*?requireProtectedWorkspace\(event, "accountingData"\);\s*const batch = await expenseTrackerService\.postExpenseBatch/);
         assert.match(preload, /ipcRenderer\.invoke\("expenses:history", options\)/);
         assert.match(preload, /ipcRenderer\.invoke\("expenses:export-history", options\)/);
         assert.match(renderer, /const rowsNode = \$\("expenseDraftRows"\)/);

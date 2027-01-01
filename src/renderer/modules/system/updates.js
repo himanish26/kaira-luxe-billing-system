@@ -1,347 +1,170 @@
-/* =====================================
-   UPDATES
-===================================== */
-
 async function showUpdatesPage() {
-
-    try {
-
-    APP_INFO = await window.electronAPI.getAppInfo();
-
-} catch (error) {
-
-    console.error("Failed to load app information:", error);
-
-    APP_INFO = {
-
-        version: "Unknown"
-
-    };
-
-}
-
     renderSettingsPage({
-
-        title: "CHECK FOR UPDATES",
-
-        icon: "⬆️",
-
-        subtitle: "Keep Kaira Luxe Billing System up to date.",
-
+        title: "Software Updates",
+        icon: "",
+        subtitle: "",
         backText: "← System",
-
         backAction: showSystemPage,
-
         content: `
-
-<div class="settings-grid">
-
-    <div
-        class="settings-card"
-        id="checkUpdatesCard">
-
-        <div class="settings-icon">🔍</div>
-
-        <h2>Check for Updates</h2>
-
-        <p>
-            Search for the latest version
-        </p>
-
-    </div>
-
-    <div
-        class="settings-card">
-
-        <div class="settings-icon">📦</div>
-
-        <h2>Current Version</h2>
-
-        <p>
-    Version - ${APP_INFO.version}
-</p>
-
-    </div>
-
-    <div
-        class="settings-card">
-
-        <div class="settings-icon">⚡</div>
-
-        <h2>Install Update</h2>
-
-        <p>
-            Administrator PIN Required
-        </p>
-
-    </div>
-
-</div>
-
-`
-
+            <section class="updates-panel" aria-label="Application updates">
+                <div class="updates-overview">
+                    <div class="updates-version">
+                        <span>Installed version</span>
+                        <strong id="installedUpdateVersion">Loading…</strong>
+                    </div>
+                    <button id="checkUpdatesButton" class="integration-button integration-button-primary" type="button">Check for Updates</button>
+                </div>
+                <div id="updatesStatus" class="updates-status" role="status">
+                    <span class="updates-status-icon" aria-hidden="true"></span>
+                    <span id="updatesStatusText"></span>
+                </div>
+                <section id="availableUpdate" class="updates-available" aria-labelledby="availableUpdateTitle" hidden>
+                    <h2 id="availableUpdateTitle"></h2>
+                    <p id="availableUpdateDate"></p>
+                    <ul id="availableUpdateNotes" hidden></ul>
+                    <div class="updates-install">
+                        <button id="installUpdateButton" class="integration-button integration-button-primary" type="button">Install Update</button>
+                        <p>Administrator PIN required.</p>
+                    </div>
+                </section>
+            </section>
+        `
     });
 
-    document
+    const installedVersion = document.getElementById("installedUpdateVersion");
+    const checkButton = document.getElementById("checkUpdatesButton");
+    const status = document.getElementById("updatesStatus");
+    const statusText = document.getElementById("updatesStatusText");
+    const availableUpdate = document.getElementById("availableUpdate");
+    const releaseTitle = document.getElementById("availableUpdateTitle");
+    const releaseDate = document.getElementById("availableUpdateDate");
+    const releaseNotes = document.getElementById("availableUpdateNotes");
+    const installButton = document.getElementById("installUpdateButton");
+    let checkedVersion = null;
 
-    .getElementById("checkUpdatesCard")
-
-    .addEventListener(
-
-        "click",
-
-        async () => {
-
-            const result =
-                await window.electronAPI.checkForUpdates();
-
-            if (!result.success) {
-
-                await window.electronAPI.showMessageBox({
-
-                    type: "error",
-
-                    title: "Update Check Failed",
-
-                    message: result.message
-
-                });
-
-                return;
-
-            }
-
-            if (!result.updateAvailable) {
-
-                await window.electronAPI.showMessageBox({
-
-                    type: "info",
-
-                    title: "You're Up To Date",
-
-                    message:
-
-`Current Version : ${result.currentVersion}
-
-You are already using the latest version.`
-
-                });
-
-                return;
-
-            }
-
-            const info =
-    result.updateInfo;
-
-const releaseNotes =
-    info.notes
-        .map(note => `• ${note}`)
-        .join("\n");
-
-const response =
-    await window.electronAPI.showMessageBox({
-
-        type: "info",
-
-        title: "New Version Available",
-
-        buttons: [
-
-            "Later",
-
-            "Download"
-
-        ],
-
-        defaultId: 1,
-
-        cancelId: 0,
-
-        message:
-
-`Current Version
-
-${result.currentVersion}
-
-Latest Version
-
-${result.latestVersion}
-
-Release Date
-
-${info.releaseDate}
-
-What's New
-
-${releaseNotes}`
-
-    });
-
-if (response.response !== 1) {
-
-    return;
-
-}
-
-setAppState(APP_STATES.UPDATING);
-
-lockApplication(
-
-    "⬆️ Updating Kaira Luxe",
-
-    "Downloading latest version..."
-
-);
-
-setLockProgress(0);
-
-setLockMessage("Connecting...");
-
-const downloadGrant =
-    await requestAdminAuthorization("INSTALL_UPDATE");
-
-if (!downloadGrant) {
-    setAppState(APP_STATES.NORMAL);
-    unlockApplication();
-    return;
-}
-
-window.electronAPI.onDownloadProgress(
-
-    progress => {
-
-        updateProgress(
-
-            progress,
-
-            "Downloading update..."
-
-        );
-
+    function showStatus(state, message) {
+        status.dataset.state = state;
+        statusText.textContent = message;
     }
 
-);
+    checkButton.addEventListener("click", async () => {
+        checkButton.disabled = true;
+        availableUpdate.hidden = true;
+        showStatus("checking", "Checking for updates…");
 
-const downloadResult =
+        try {
+            const result = await window.electronAPI.checkForUpdates();
+            if (!checkButton.isConnected) return;
+            if (!result.success) {
+                throw new Error(result.message || "Update check failed. Please try again.");
+            }
 
-    await window.electronAPI.downloadUpdate(downloadGrant);
+            checkedVersion = result.currentVersion;
+            installedVersion.textContent = checkedVersion;
+            if (!result.updateAvailable) {
+                showStatus("current", "You’re up to date.");
+                return;
+            }
 
-unlockApplication();
-
-if (!downloadResult.success) {
-
-    setAppState(APP_STATES.NORMAL);
-
-    await window.electronAPI.showMessageBox({
-
-        type: "error",
-
-        title: "Download Failed",
-
-        message: downloadResult.message
-
+            const { version, releaseDate: date, notes } = result.updateInfo;
+            releaseTitle.textContent = "Release details";
+            releaseDate.textContent = `Released ${date}`;
+            releaseNotes.replaceChildren(...notes.map(note => {
+                const item = document.createElement("li");
+                item.textContent = note;
+                return item;
+            }));
+            releaseNotes.hidden = notes.length === 0;
+            availableUpdate.hidden = false;
+            showStatus("available", `Version ${version} is available to install.`);
+        } catch (error) {
+            showStatus("error", error.message || "Update check failed. Please try again.");
+        } finally {
+            checkButton.disabled = false;
+        }
     });
 
-    return;
-
-}
-
-
-
-const installResponse =
-
-    await window.electronAPI.showMessageBox({
-
-        type: "question",
-
-        title: "Download Complete",
-
-        buttons: [
-
-            "Later",
-
-            "Install Now"
-
-        ],
-
-        defaultId: 1,
-
-        cancelId: 0,
-
-        message:
-
-`Installer downloaded successfully.
-
-Would you like to install the update now?`
-
+    installButton.addEventListener("click", async () => {
+        if (availableUpdate.hidden || checkButton.disabled) return;
+        checkButton.disabled = true;
+        installButton.disabled = true;
+        try {
+            await installVerifiedUpdate();
+        } finally {
+            checkButton.disabled = false;
+            installButton.disabled = false;
+        }
     });
 
-if (
-
-    installResponse.response !== 1
-
-) {
-
-    setAppState(APP_STATES.NORMAL);
-
-    return;
-
+    try {
+        const appInfo = await window.electronAPI.getAppInfo();
+        if (!checkedVersion) installedVersion.textContent = appInfo.version || "Unavailable";
+    } catch (error) {
+        console.error("Failed to load app information:", error);
+        if (!checkedVersion) installedVersion.textContent = "Unavailable";
+    }
 }
 
-lockApplication(
+async function installVerifiedUpdate() {
+    let applicationLocked = false;
+    let installerLaunched = false;
+    let errorTitle = "Download Failed";
 
-    "⬆️ Updating Kaira Luxe",
+    try {
+        const downloadGrant = await requestAdminAuthorization("INSTALL_UPDATE");
+        if (!downloadGrant) return;
 
-    "Installing update..."
+        setAppState(APP_STATES.UPDATING);
+        lockApplication("⬆️ Updating Kaira Luxe", "Downloading update…");
+        applicationLocked = true;
+        setLockProgress(0);
 
-);
+        const stopDownloadProgress = window.electronAPI.onDownloadProgress(progress => {
+            updateProgress(progress, "Downloading update…");
+        });
+        try {
+            const result = await window.electronAPI.downloadUpdate(downloadGrant);
+            if (!result.success) throw new Error(result.message);
+        } finally {
+            stopDownloadProgress();
+        }
 
-setLockProgress(25);
+        unlockApplication();
+        applicationLocked = false;
+        errorTitle = "Installation Failed";
+        const response = await window.electronAPI.showMessageBox({
+            type: "question",
+            title: "Download Complete",
+            buttons: ["Later", "Install Now"],
+            defaultId: 1,
+            cancelId: 0,
+            message: "The verified installer is ready. Would you like to install the update now?"
+        });
+        if (response.response !== 1) return;
 
-setLockMessage("Downloading latest version...");
+        const installGrant = await requestAdminAuthorization("INSTALL_UPDATE");
+        if (!installGrant) return;
 
-const installGrant =
-    await requestAdminAuthorization("INSTALL_UPDATE");
-
-if (!installGrant) {
-    setAppState(APP_STATES.NORMAL);
-    unlockApplication();
-    return;
-}
-
-const installResult =
-    await window.electronAPI.launchInstaller(installGrant);
-
-if (!installResult.success) {
-
-    setAppState(APP_STATES.NORMAL);
-
-    unlockApplication();
-
-    await window.electronAPI.showMessageBox({
-        type: "error",
-        title: "Installation Failed",
-        message: installResult.message
-    });
-
-    return;
-}
-
-setLockProgress(60);
-
-setLockMessage("Downloading latest version...");
-
-setTimeout(() => {
-
-    setLockProgress(100);
-
-setLockMessage("Preparing installer...");
-
-}, 1000);
-    
-}
-
-);
-
+        lockApplication("⬆️ Updating Kaira Luxe", "Preparing installer…");
+        applicationLocked = true;
+        setLockProgress(25);
+        const result = await window.electronAPI.launchInstaller(installGrant);
+        if (!result.success) throw new Error(result.message);
+        installerLaunched = true;
+    } catch (error) {
+        if (applicationLocked) {
+            unlockApplication();
+            applicationLocked = false;
+        }
+        await window.electronAPI.showMessageBox({
+            type: "error",
+            title: errorTitle,
+            message: error.message || "The update could not be completed."
+        });
+    } finally {
+        if (!installerLaunched) {
+            if (applicationLocked) unlockApplication();
+            setAppState(APP_STATES.NORMAL);
+        }
+    }
 }

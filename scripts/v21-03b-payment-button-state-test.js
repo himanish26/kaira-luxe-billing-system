@@ -49,11 +49,11 @@ assert.strictEqual(paymentBtn.disabled, true, "Product Master validation can sti
 assert.match(app, /function setCartProductValidationBlocked\(blocked\) \{\s*cartProductValidationBlocked = Boolean\(blocked\);\s*updateProceedToPaymentState\(\);/, "cart validation changes flow through the central updater");
 const renderBill = app.slice(app.indexOf("function renderBill(){"), app.indexOf("function clearCurrentBill(){"));
 assert.match(renderBill, /updateSummary\(\);\s*updateProceedToPaymentState\(\);/);
-const addProduct = app.slice(app.indexOf("function addProductToBill(product) {"), app.indexOf("function renderBill(){"));
+const addProduct = app.slice(app.indexOf("function addProductToBill("), app.indexOf("function renderBill(){"));
 assert.match(addProduct, /renderBill\(\);/);
 const variableProductStart = app.indexOf("function applyVariableValueEntry(");
 assert(variableProductStart >= 0, "VVP successful-add function exists");
-assert.match(app.slice(variableProductStart, app.indexOf("function addProductToBill(product) {")), /renderBill\(\);/);
+assert.match(app.slice(variableProductStart, app.indexOf("function addProductToBill(")), /renderBill\(\);/);
 const removeItem = app.slice(app.indexOf("function removeItem(index){"), app.indexOf("function updateDiscount(index, value){"));
 assert.match(removeItem, /billItems\.splice\(index,1\);\s*renderBill\(\);/);
 const resetBill = app.slice(app.indexOf("function clearCurrentBill(){"), app.indexOf("window.abandonNewBillSession = clearCurrentBill;"));

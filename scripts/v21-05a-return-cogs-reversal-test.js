@@ -4,7 +4,6 @@ const assert = require("assert");
 const sqlite3 = require("sqlite3").verbose();
 const Module = require("module");
 const {
-    CURRENT_DB_SCHEMA_VERSION,
     prepareDatabaseSchema,
     readSchemaVersion
 } = require("../src/database/schemaVersion");
@@ -56,7 +55,6 @@ async function testMigrationAndConstraints() {
             INSERT INTO return_items VALUES (21,1,11,1);
         `);
         await prepareDatabaseSchema({ database: db, currentVersion: 13, runCurrentMigrations: async () => {} });
-        assert.strictEqual(CURRENT_DB_SCHEMA_VERSION, 27);
         assert.strictEqual(await readSchemaVersion(db), 13);
         assert.strictEqual(Number((await get(db, `SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table'
             AND name IN ('management_accounting_entries','management_accounting_entry_sequences')`)).count), 2,

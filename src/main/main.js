@@ -14,6 +14,10 @@ const {
 
 const path = require("path");
 const fs = require("fs");
+const packageInfo = require("../../package.json");
+
+// Script-based Electron launches can otherwise report the Electron runtime version.
+app.setVersion(packageInfo.version);
 
 function configureQualificationUserData() {
     const qualificationMode = process.env.KLBS_QUALIFICATION_PROFILE;
@@ -997,7 +1001,7 @@ app.whenReady().then(async () => {
 
             try {
 
-                await restoreHistory.record({ fileName: restoreFileName, mode: restoreMode, status: "SUCCESS" });
+                await restoreHistory.record({ fileName: restoreFileName, mode: restoreMode, status: "SUCCESS", actor: "ADMINISTRATOR" });
                 await logRestoreCompleted(restoreFileName, restoreMode);
 
             }
@@ -3906,8 +3910,6 @@ return { ...(exportResult || {}), success: true, activityWarning };
 
 );
 
-const packageInfo = require("../../package.json");
-
 ipcMain.handle(
 
     "get-dashboard-summary",
@@ -4206,17 +4208,17 @@ ipcMain.handle(
         try {
             result = await restoreBackup(zipPath, password, normalizedMode);
         } catch (error) {
-            try { await restoreHistory.record({ fileName: zipPath, mode: normalizedMode, status: "FAILED" }); } catch (_) {}
+            try { await restoreHistory.record({ fileName: zipPath, mode: normalizedMode, status: "FAILED", actor: "ADMINISTRATOR" }); } catch (_) {}
             try { await logRestoreFailed(error.message); } catch (_) {}
             throw error;
         }
 
         if (!result?.success) {
-            try { await restoreHistory.record({ fileName: zipPath, mode: normalizedMode, status: "FAILED" }); } catch (_) {}
+            try { await restoreHistory.record({ fileName: zipPath, mode: normalizedMode, status: "FAILED", actor: "ADMINISTRATOR" }); } catch (_) {}
         }
 
         if (result?.success && normalizedMode === "INTEGRATIONS_ONLY") {
-            await restoreHistory.record({ fileName: zipPath, mode: normalizedMode, status: "SUCCESS" });
+            await restoreHistory.record({ fileName: zipPath, mode: normalizedMode, status: "SUCCESS", actor: "ADMINISTRATOR" });
             await logRestoreCompleted(path.basename(zipPath), normalizedMode);
             return result;
         }

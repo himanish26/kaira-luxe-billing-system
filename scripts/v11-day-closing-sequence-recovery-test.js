@@ -134,6 +134,13 @@ async function testClosing(emailOutcome, online) {
             const retry = captureHandler(mainSource, 'ipcMain.handle("day-closing:retry-dsr-sync"', '\n}\n', {
                 reportingMode: "CONSOLIDATED_V2", REPORTING_MODES: { CONSOLIDATED_V2: "CONSOLIDATED_V2" },
                 consolidatedSheetDeliveryWorker: sheet, consolidatedReportingEmailWorker: email,
+                getSystemStatus: async () => ({ internet: { online: true } }),
+                integrationConfig: {
+                    resolveEmailRuntime: () => ({
+                        automaticEmailBackup: true, recipients: ["test@example.invalid"],
+                        host: "test.example.invalid", user: "fixture", password: "fixture", from: "test@example.invalid"
+                    })
+                },
                 consolidatedReportingPersistence: { getByClosingId: id => get(db, "SELECT * FROM consolidated_reporting_jobs WHERE closing_id=?", [id]) }
             });
             const before = await get(db, "SELECT * FROM consolidated_reporting_jobs WHERE id=1");

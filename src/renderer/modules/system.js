@@ -128,18 +128,6 @@ backAction: () => {
 
     </div>
 
-    <div
-        class="settings-card"
-        id="updatesCard">
-
-        <div class="settings-icon">⬆️</div>
-
-        <h2>Check for Updates</h2>
-
-        <p>View application updates</p>
-
-    </div>
-
 </div>
 
 `
@@ -207,19 +195,6 @@ exportCard.addEventListener(
     "click",
     showExportDataPage
 );
-
-}
-
-
-const updatesCard =
-    document.getElementById("updatesCard");
-
-if (updatesCard) {
-
-    updatesCard.addEventListener(
-        "click",
-        showUpdatesPage
-    );
 
 }
 
