@@ -4135,6 +4135,31 @@ async function revalidateCurrentBillProducts() {
             continue;
         }
 
+        let mrp = Number(product.mrp);
+        if (item.mrp_bucket_id != null) {
+            let mrpOptions;
+            try {
+                mrpOptions = await window.electronAPI.getDynamicMrpBillingOptions(product.barcode);
+            }
+            catch (error) {
+                console.error("Cart MRP Revalidation Error:", error);
+                problems.push(`${item.barcode}: Could not verify the selected MRP stock. Retry before payment.`);
+                continue;
+            }
+
+            if (mrpOptions.requiresReconciliation) {
+                problems.push(`${item.barcode}: Complete Physical MRP Count before billing this product.`);
+                continue;
+            }
+
+            const bucket = mrpOptions.choices.find(choice => choice.id === Number(item.mrp_bucket_id));
+            if (!bucket || bucket.available < Number(item.qty)) {
+                problems.push(`${item.barcode}: Insufficient stock at the selected MRP. Remove and rescan this line before payment.`);
+                continue;
+            }
+            mrp = bucket.mrp;
+        }
+
         const hasAuthorizedFfDiscount =
             item.ff_discount !== null && item.ff_discount !== undefined;
 
@@ -4145,7 +4170,7 @@ async function revalidateCurrentBillProducts() {
             product_name: product.product_name,
             size: product.size,
             colour: product.colour,
-            mrp: Number(product.mrp),
+            mrp,
             variable_value: Number(product.variable_value) === 1 ? 1 : 0,
             master_discount: Number(product.discount || 0),
             gst_rate: Number(product.gst_rate || 0),
