@@ -1,5 +1,12 @@
 const SNAPSHOT_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
+const HISTORY_SNAPSHOT_QUERY = `
+    SELECT snapshot.*, job.sheet_status AS reporting_sheet_status,
+        job.sheet_delivered_at AS reporting_sheet_delivered_at
+    FROM day_closing_snapshots snapshot
+    LEFT JOIN consolidated_reporting_jobs job ON job.closing_id = snapshot.id
+`;
+
 function all(database, sql, params = []) {
     return new Promise((resolve, reject) => database.all(sql, params,
         (error, rows) => error ? reject(error) : resolve(rows || [])));
@@ -45,7 +52,10 @@ function snapshotToHistory(row) {
         storeCreditIssued: rupees(row.store_credit_issued_paise),
         settlementDifference: rupees(row.settlement_difference_paise),
         backupStatus: row.backup_status, emailStatus: row.email_status,
-        dsrSyncStatus: row.dsr_sync_status, dsrSyncedAt: row.dsr_synced_at,
+        dsrSyncStatus: row.reporting_sheet_status === "DELIVERED"
+            ? "SYNCED" : (row.reporting_sheet_status ?? row.dsr_sync_status),
+        dsrSyncedAt: row.reporting_sheet_status == null
+            ? row.dsr_synced_at : row.reporting_sheet_delivered_at,
         remarks: row.remarks, legacy: Number(row.snapshot_version) === 0, source: "SNAPSHOT"
     };
 }
@@ -61,20 +71,20 @@ function createDayClosingHistoryService({ database }) {
 
     async function listSnapshotsForDate(value) {
         const businessDate = requireBusinessDate(value);
-        const rows = await all(database, `SELECT * FROM day_closing_snapshots
-            WHERE business_date = ? ORDER BY close_sequence DESC`, [businessDate]);
+        const rows = await all(database, `${HISTORY_SNAPSHOT_QUERY}
+            WHERE snapshot.business_date = ? ORDER BY snapshot.close_sequence DESC`, [businessDate]);
         return rows.map(snapshotToHistory);
     }
 
     async function getSnapshot(value) {
         const snapshotId = requireSnapshotId(value);
-        return snapshotToHistory(await get(database, "SELECT * FROM day_closing_snapshots WHERE id = ?", [snapshotId]));
+        return snapshotToHistory(await get(database, `${HISTORY_SNAPSHOT_QUERY} WHERE snapshot.id = ?`, [snapshotId]));
     }
 
     async function getLatestSnapshotForDate(value) {
         const businessDate = requireBusinessDate(value);
-        return snapshotToHistory(await get(database, `SELECT * FROM day_closing_snapshots
-            WHERE business_date = ? ORDER BY close_sequence DESC LIMIT 1`, [businessDate]));
+        return snapshotToHistory(await get(database, `${HISTORY_SNAPSHOT_QUERY}
+            WHERE snapshot.business_date = ? ORDER BY snapshot.close_sequence DESC LIMIT 1`, [businessDate]));
     }
 
     return { listSnapshotBusinessDates, listSnapshotsForDate, getSnapshot, getLatestSnapshotForDate };

@@ -51,9 +51,6 @@ function updateIntegrationOutboxSummary(summary) {
     setText("integrationOutboxFailed", summary.failed);
     setText("integrationOutboxOverviewMessage", summary.message);
     setText("openIntegrationOutbox", `VIEW DELIVERY DETAILS (${summary.visible.length})`);
-    setText("dcOutboxPending", summary.pending);
-    setText("dcOutboxFailed", summary.failed);
-    setText("dcOutboxSummary", summary.message);
     const status = document.getElementById("integrationOutboxOverviewStatus");
     if (status) {
         status.textContent = summary.status;
@@ -163,7 +160,6 @@ function openIntegrationOutboxDrawer(outbox) {
     render();
     drawer.open();
 }
-window.openIntegrationOutboxDrawer = openIntegrationOutboxDrawer;
 async function enterIntegration(kind) {
     const request = {
         kind,

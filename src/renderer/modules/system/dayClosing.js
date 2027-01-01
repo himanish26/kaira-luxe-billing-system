@@ -464,18 +464,6 @@ async function showDayClosingPage() {
 
                 </section>
 
-                <section class="dc-outbox-panel" aria-labelledby="dcOutboxTitle">
-                    <div>
-                        <h2 id="dcOutboxTitle">INTEGRATION OUTBOX</h2>
-                        <p id="dcOutboxSummary">Loading delivery status…</p>
-                    </div>
-                    <div class="dc-outbox-counts">
-                        <span>Visible pending <strong id="dcOutboxPending">—</strong></span>
-                        <span>Visible failed <strong id="dcOutboxFailed">—</strong></span>
-                    </div>
-                    <button id="dcOutboxOpen" type="button" class="integration-button integration-button-secondary">VIEW DELIVERY DETAILS</button>
-                </section>
-
             </div>
 
 
@@ -514,20 +502,9 @@ async function showDayClosingPage() {
     const startButton = document.getElementById("startDayClosingBtn");
     const reopenButton = document.getElementById("reopenDayBtn");
     const historyButton = document.getElementById("dayClosingHistoryBtn");
-    const outboxButton = document.getElementById("dcOutboxOpen");
     startButton.addEventListener("click", startDayClosing);
     reopenButton.addEventListener("click", reopenBusinessDay);
     historyButton.addEventListener("click", () => showDayClosingHistoryPage());
-    outboxButton.addEventListener("click", async () => {
-        outboxButton.disabled=true;
-        try {
-            const outbox=await window.electronAPI.getIntegrationOutboxStatus();
-            if(typeof window.openIntegrationOutboxDrawer==="function") window.openIntegrationOutboxDrawer(outbox);
-            else document.getElementById("dcOutboxSummary").textContent="Delivery details are unavailable. Reopen System Health and refresh status.";
-        } catch(error) {
-            document.getElementById("dcOutboxSummary").textContent=error.message||"Delivery details could not be loaded.";
-        } finally { outboxButton.disabled=false; }
-    });
 
     try {
         const [summary, status] = await Promise.all([
@@ -535,12 +512,6 @@ async function showDayClosingPage() {
             window.electronAPI.getBusinessDayStatus()
         ]);
         renderDayClosingSummary(summary);
-        try {
-            const outbox=await window.electronAPI.getIntegrationOutboxStatus();
-            updateIntegrationOutboxSummary(integrationOutboxSummary(outbox.items));
-        } catch(error) {
-            document.getElementById("dcOutboxSummary").textContent=error.message||"Delivery status is unavailable.";
-        }
         if (status.closed) {
             startButton.disabled = true;
             startButton.textContent = "✓ BUSINESS DAY CLOSED";
@@ -578,9 +549,8 @@ function ensureDayClosingLifecycleOverlay() {
     overlay.setAttribute("role", "presentation");
     overlay.innerHTML = `
         <section class="dc-lifecycle-shell" role="dialog" aria-modal="true" aria-labelledby="dcLifecycleTitle">
-            <div class="dc-lifecycle-scroll">
+            <div class="dc-lifecycle-content">
                 <div class="dc-lifecycle-brand">KAIRA LUXE</div>
-                <div class="dc-lifecycle-kicker">DAY CLOSING</div>
                 <h1 id="dcLifecycleTitle">Closing Business Day</h1>
                 <p id="dcLifecycleSubtitle">Please keep KLBS open while the mandatory closing work completes.</p>
                 <div class="dc-lifecycle-progress" aria-label="Day Closing progress">
@@ -590,9 +560,9 @@ function ensureDayClosingLifecycleOverlay() {
                     <span id="dcLifecycleStep" class="dc-lifecycle-step">Step 1 of ${DAY_CLOSING_STAGE_ORDER.length}</span>
                 </div>
                 <div id="dcLifecycleStages" class="dc-lifecycle-stages">
-                    ${DAY_CLOSING_STAGE_ORDER.map((stage, index) => `
+                    ${DAY_CLOSING_STAGE_ORDER.map(stage => `
                         <div class="dc-lifecycle-stage is-pending" data-stage="${stage}" aria-label="${stage}">
-                            <span class="dc-lifecycle-stage-icon" aria-hidden="true">${index + 1}</span>
+                            <span class="dc-lifecycle-stage-icon" aria-hidden="true"></span>
                             <span class="dc-lifecycle-stage-label"></span>
                             <span class="dc-lifecycle-stage-state">Waiting</span>
                         </div>
@@ -722,11 +692,11 @@ function renderDayClosingLifecycleState(state) {
     overlay.classList.add("is-visible");
     overlay.tabIndex = -1;
     overlay.focus();
-    state.stages.forEach((stage, index) => {
+    state.stages.forEach(stage => {
         const row = overlay.querySelector(`.dc-lifecycle-stage[data-stage="${stage.stage}"]`);
         if (!row) return;
         row.className = `dc-lifecycle-stage is-${stage.status}`;
-        row.querySelector(".dc-lifecycle-stage-icon").textContent = stage.status === "complete" ? "✓" : stage.status === "active" ? "●" : stage.status === "warning" || stage.status === "error" ? "!" : String(index + 1);
+        row.querySelector(".dc-lifecycle-stage-icon").textContent = stage.status === "complete" ? "✓" : stage.status === "warning" || stage.status === "error" ? "!" : "";
         row.querySelector(".dc-lifecycle-stage-label").textContent = stage.label;
         row.querySelector(".dc-lifecycle-stage-state").textContent = stage.detail;
     });

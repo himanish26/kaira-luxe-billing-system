@@ -2,6 +2,7 @@ const assert = require("assert");
 const fs = require("fs");
 const sqlite3 = require("sqlite3").verbose();
 const { createDayClosingHistoryService } = require("../src/database/dayClosingHistoryService");
+const { CREATE_CONSOLIDATED_REPORTING_JOBS_SQL } = require("../src/database/dayClosingMigration");
 
 const run = (db, sql, params = []) => new Promise((resolve, reject) => db.run(sql, params, error => error ? reject(error) : resolve()));
 const get = (db, sql, params = []) => new Promise((resolve, reject) => db.get(sql, params, (error, row) => error ? reject(error) : resolve(row)));
@@ -29,13 +30,33 @@ async function main() {
     await run(db, insertSql, values(2, "2026-09-13", 1, 5));
     await run(db, insertSql, values(3, "2026-09-13", 2, 6));
 
+    await run(db, CREATE_CONSOLIDATED_REPORTING_JOBS_SQL);
+    await run(db, "UPDATE day_closing_snapshots SET dsr_sync_status = 'NOT_ATTEMPTED' WHERE id IN (2, 3)");
+    const deliveredAt = "2026-09-13T12:01:00.000Z";
+    const insertJob = `INSERT INTO consolidated_reporting_jobs (
+        closing_id, business_date, close_sequence, contract_version, snapshot_version,
+        payload_json, payload_hash, report_status, data_quality_status, created_at,
+        sheet_status, sheet_delivered_at
+    ) VALUES (?, '2026-09-13', ?, 2, 1, '{}', 'fixture', 'FINAL', 'COMPLETE',
+        '2026-09-13T12:00:00.000Z', ?, ?)`;
+    await run(db, insertJob, [2, 1, "FAILED", null]);
+    await run(db, insertJob, [3, 2, "DELIVERED", deliveredAt]);
+
     const service = createDayClosingHistoryService({ database: db });
     const before = (await get(db, "SELECT total_changes() AS count")).count;
     assert.deepStrictEqual(await service.listSnapshotBusinessDates(), ["2026-09-11", "2026-09-13"]);
     const snapshots = await service.listSnapshotsForDate("2026-09-13");
     assert.deepStrictEqual(snapshots.map(item => item.closeSequence), [2, 1]);
-    assert.strictEqual((await service.getLatestSnapshotForDate("2026-09-13")).snapshotId, 3);
-    assert.strictEqual((await service.getSnapshot(1)).netBilling, 4);
+    assert.deepStrictEqual(snapshots.map(item => item.dsrSyncStatus), ["SYNCED", "FAILED"]);
+    assert.strictEqual(snapshots[0].dsrSyncedAt, deliveredAt);
+    assert.strictEqual(snapshots[1].dsrSyncedAt, null);
+    const latest = await service.getLatestSnapshotForDate("2026-09-13");
+    assert.strictEqual(latest.snapshotId, 3);
+    assert.strictEqual(latest.dsrSyncStatus, "SYNCED");
+    assert.strictEqual((await service.getSnapshot(3)).dsrSyncStatus, "SYNCED");
+    const legacy = await service.getSnapshot(1);
+    assert.strictEqual(legacy.netBilling, 4);
+    assert.strictEqual(legacy.dsrSyncStatus, "SYNCED");
     assert.deepStrictEqual(await service.listSnapshotsForDate("2026-09-12"), []);
     const after = (await get(db, "SELECT total_changes() AS count")).count;
     assert.strictEqual(after, before, "history reads must not change the database");

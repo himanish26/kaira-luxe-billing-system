@@ -20,22 +20,26 @@ assert.deepStrictEqual(STAGE_ORDER, [
 ]);
 assert(html.indexOf("dayClosingLifecycleState.js") < html.indexOf("modules/system/dayClosing.js"));
 assert(ui.includes('role="dialog" aria-modal="true"'));
-assert(ui.includes('<div class="dc-lifecycle-scroll">'),
-    "Day Closing content scrolls inside the rounded modal shell");
-assert(ui.indexOf('class="dc-lifecycle-scroll"') < ui.indexOf('id="dcLifecycleStages"') &&
-    ui.indexOf('class="dc-lifecycle-scroll"') < ui.indexOf('id="dcLifecycleNotice"'));
-assert(css.includes("width:min(720px, 100%)"));
-assert(/\.dc-lifecycle-shell\s*\{[^}]*max-height:calc\(100vh - 48px\);[^}]*overflow:hidden;/s.test(css),
-    "the outer Day Closing shell retains its existing size and clips to the rounded boundary");
-assert(/\.dc-lifecycle-scroll\s*\{[^}]*min-height:0;[^}]*overflow-y:auto;/s.test(css),
-    "only the inner Day Closing content owns vertical scrolling");
-assert(/\.dc-lifecycle-stage\.is-pending\s*\{\s*display:none;/.test(css),
-    "future stages stay hidden until their real operation starts");
+assert(ui.includes('<div class="dc-lifecycle-content">'));
+assert(ui.indexOf('class="dc-lifecycle-content"') < ui.indexOf('id="dcLifecycleStages"') &&
+    ui.indexOf('class="dc-lifecycle-content"') < ui.indexOf('id="dcLifecycleNotice"'));
+assert(/\.dc-lifecycle-overlay\s*\{[^}]*overflow:hidden;/.test(css));
+assert(/\.dc-lifecycle-shell\s*\{[^}]*overflow:hidden;/.test(css));
+assert(!/\.dc-lifecycle-stage\.is-pending\s*\{[^}]*display:none;/.test(css),
+    "future stages remain visible from the start");
+assert(/\.dc-lifecycle-stage\.is-active \.dc-lifecycle-stage-icon::before\{[^}]*animation:dc-lifecycle-wheel-spin/.test(css),
+    "the active step spins its wheel");
+assert(ui.includes('stage.status === "complete" ? "✓"'), "completed stages display a tick");
 assert(ui.includes('document.body.appendChild(overlay)'));
 assert(ui.includes('"Configuration required"') && ui.includes("automatic .*email.*not configured"),
     "missing email configuration is reported as configuration status instead of a delivery code failure");
-assert(ui.includes('id="dcOutboxOpen"') && ui.includes("getIntegrationOutboxStatus()") && ui.includes("openIntegrationOutboxDrawer(outbox)"),
-    "Day Closing shows a compact outbox summary and opens fresh delivery details in the shared drawer");
+assert(!/dcOutbox|INTEGRATION OUTBOX|getIntegrationOutboxStatus/.test(ui),
+    "Day Closing does not display or load the Integration Outbox");
+const integrations = read("renderer/modules/system/integrations.js");
+assert(integrations.includes('id="openIntegrationOutbox"') &&
+    integrations.includes("getIntegrationOutboxStatus()") &&
+    integrations.includes("openIntegrationOutboxDrawer(outbox)"),
+    "System Health still provides the Integration Outbox drawer");
 assert(!ui.includes("dcLifecycleCancelBtn"));
 assert(ui.includes('event.key === "Escape"') && ui.includes("event.preventDefault()"));
 assert(ui.includes('payload.attemptId !== activeDayClosingAttemptId'));
