@@ -26,6 +26,7 @@ const {
     operationId,
     atomicWriteJson,
     createState,
+    readRestoreState,
     forceRecoverPreviousDatabase
 } = require("./restoreSafety");
 const {
@@ -426,6 +427,79 @@ async function validateRestoredDatabase(databasePath) {
         });
     });
     return { schemaVersion };
+}
+
+const WINDOWS_RENAME_RETRY_DELAYS_MS = [150, 300, 600, 1200, 2000];
+
+async function renameWithLockRetry(sourcePath, destinationPath) {
+    for (let attempt = 0; ; attempt += 1) {
+        try {
+            await fs.promises.rename(sourcePath, destinationPath);
+            return;
+        } catch (error) {
+            const retryableWindowsLock = process.platform === "win32" &&
+                ["EBUSY", "EPERM", "EACCES"].includes(error.code);
+            const delay = WINDOWS_RENAME_RETRY_DELAYS_MS[attempt];
+            if (!retryableWindowsLock || delay === undefined) throw error;
+            await new Promise(resolve => setTimeout(resolve, delay));
+        }
+    }
+}
+
+function sha256File(filePath) {
+    return new Promise((resolve, reject) => {
+        const hash = crypto.createHash("sha256");
+        const input = fs.createReadStream(filePath);
+        input.on("error", reject);
+        input.on("data", chunk => hash.update(chunk));
+        input.on("end", () => resolve(hash.digest("hex")));
+    });
+}
+
+async function resolveSafePreSwapRecovery(liveDatabase, recoveryDatabase) {
+    const paths = getRestoreSafetyPaths(liveDatabase);
+    const state = readRestoreState(paths.statePath);
+    if (!state || state.phase !== "LIVE_MOVED" || !state.operationId ||
+        path.resolve(state.originalDatabasePath || "").toLowerCase() !== path.resolve(liveDatabase).toLowerCase() ||
+        path.resolve(state.recoveryDatabasePath || "").toLowerCase() !== path.resolve(recoveryDatabase).toLowerCase()) {
+        return false;
+    }
+
+    // LIVE_MOVED is recorded immediately before the first rename. If its
+    // operation-specific .old file is absent, the authoritative DB was never
+    // moved and remains the active database.
+    const oldMovedPath = `${liveDatabase}.${state.operationId}.old`;
+    if (fs.existsSync(oldMovedPath) || !fs.existsSync(liveDatabase) ||
+        !fs.existsSync(recoveryDatabase) || !state.safetyBackupPath) {
+        return false;
+    }
+
+    const safetyBackupPath = path.resolve(state.safetyBackupPath);
+    const safetyRoot = path.resolve(paths.safetyFolder);
+    const safetyRelativePath = path.relative(safetyRoot, safetyBackupPath);
+    if (!safetyRelativePath || safetyRelativePath.startsWith("..") || path.isAbsolute(safetyRelativePath) ||
+        !fs.existsSync(safetyBackupPath)) {
+        return false;
+    }
+
+    try {
+        await validateRestoredDatabase(liveDatabase);
+        await validateRestoredDatabase(recoveryDatabase);
+        await validateRestoredDatabase(safetyBackupPath);
+        if (await sha256File(recoveryDatabase) !== await sha256File(safetyBackupPath)) return false;
+
+        // Keep the recovery bytes as a durable qualification artifact while
+        // clearing only the transient guard that otherwise blocks every retry.
+        const archivedRecoveryPath = path.join(
+            paths.safetyFolder,
+            `InterruptedRestoreRecovery_${state.operationId}.db`
+        );
+        await renameWithLockRetry(recoveryDatabase, archivedRecoveryPath);
+        await fs.promises.unlink(paths.statePath);
+        return true;
+    } catch (_) {
+        return false;
+    }
 }
 
 function removeOwnArtifact(filePath) {
@@ -1136,7 +1210,13 @@ async function restoreBackupInternal(zipPath, password, mode = "FULL") {
         recoveryDatabase = `${liveDatabase}.restore-recovery`;
         await assertAuthoritativeDatabaseConnection(database);
         if (fs.existsSync(recoveryDatabase)) {
-            throw new Error("A previous restore recovery copy exists; resolve it before restoring again.");
+            const resolvedInterruptedRestore = await resolveSafePreSwapRecovery(liveDatabase, recoveryDatabase);
+            if (!resolvedInterruptedRestore) {
+                throw new Error("A previous restore recovery copy exists and could not be safely resolved. The database files were preserved.");
+            }
+            technicalLogger.warn("RESTORE", "Verified pre-swap recovery copy archived; retry can proceed", {
+                operation: "RESOLVE_PRE_SWAP_RECOVERY"
+            });
         }
 
         const restoreId = operationId();
@@ -1172,8 +1252,8 @@ async function restoreBackupInternal(zipPath, password, mode = "FULL") {
         }
         const authoritativeTemporary = `${liveDatabase}.${restoreId}.tmp`;
         fs.copyFileSync(stagedDatabase, authoritativeTemporary, fs.constants.COPYFILE_EXCL);
-        fs.renameSync(liveDatabase, `${liveDatabase}.${restoreId}.old`);
-        fs.renameSync(authoritativeTemporary, liveDatabase);
+        await renameWithLockRetry(liveDatabase, `${liveDatabase}.${restoreId}.old`);
+        await renameWithLockRetry(authoritativeTemporary, liveDatabase);
         state.phase = "RESTORED_ESTABLISHED";
         atomicWriteJson(safetyPaths.statePath, state);
         await validateRestoredDatabase(liveDatabase);
@@ -1204,15 +1284,22 @@ async function restoreBackupInternal(zipPath, password, mode = "FULL") {
     }
     catch (error) {
         technicalLogger.error("RESTORE", "Backup restore failed", error, { operation: "RESTORE_BACKUP" });
-        if (liveDatabase && recoveryDatabase && fs.existsSync(recoveryDatabase)) {
+        if (liveDatabase && recoveryDatabase && state && databaseClosed && fs.existsSync(recoveryDatabase)) {
             try {
-                if (forceRecoverPreviousDatabase(liveDatabase) && state) {
+                const safelyAbortedBeforeSwap = state.phase === "LIVE_MOVED" &&
+                    await resolveSafePreSwapRecovery(liveDatabase, recoveryDatabase);
+                if (safelyAbortedBeforeSwap) {
+                    technicalLogger.warn("RESTORE", "Restore stopped before database replacement; live database and safety copy verified", {
+                        operation: "RESTORE_ABORTED_BEFORE_SWAP",
+                        operationId: state.operationId
+                    });
+                } else if (forceRecoverPreviousDatabase(liveDatabase)) {
                     const paths = getRestoreSafetyPaths(liveDatabase);
                     state.phase = "RECOVERED";
                     atomicWriteJson(paths.statePath, state);
                     fs.unlinkSync(paths.statePath);
+                    technicalLogger.warn("RESTORE", "Previous database recovered after restore failure", { operation: "RECOVER_ORIGINAL_DATABASE" });
                 }
-                technicalLogger.warn("RESTORE", "Previous database recovered after restore failure", { operation: "RECOVER_ORIGINAL_DATABASE" });
             }
             catch (recoveryError) {
                 technicalLogger.fatal("RESTORE", "Previous database recovery failed", recoveryError, { operation: "RECOVER_ORIGINAL_DATABASE" });
