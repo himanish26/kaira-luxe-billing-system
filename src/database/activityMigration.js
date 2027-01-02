@@ -20,7 +20,8 @@ function migrateActivityLogSchema(db) {
                 ["entity_type", "ALTER TABLE activities ADD COLUMN entity_type TEXT"],
                 ["reference_no", "ALTER TABLE activities ADD COLUMN reference_no TEXT"],
                 ["change_data", "ALTER TABLE activities ADD COLUMN change_data TEXT"],
-                ["created_at", "ALTER TABLE activities ADD COLUMN created_at TEXT"]
+                ["created_at", "ALTER TABLE activities ADD COLUMN created_at TEXT"],
+                ["archived_at", "ALTER TABLE activities ADD COLUMN archived_at TEXT"]
             ];
             for (const [name, sql] of additions) {
                 if (!existing.has(name)) await run(sql);

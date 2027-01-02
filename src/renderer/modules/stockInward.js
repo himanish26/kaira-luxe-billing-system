@@ -47,7 +47,7 @@
 
     async function enterStockInwardPage(options = {}) {
         if (active) return;
-        returnDestination = options?.returnTo === "exportData" ? "exportData" : "inventory";
+        returnDestination = options?.returnTo || "inventory";
         previousFocus = document.activeElement;
         const globalBack = el("settingsPageBackBtn");
         previousBackHidden = globalBack.hidden;
@@ -173,13 +173,17 @@
         const historyEmpty = history.length ? "" : `<tr><td class="si-history-empty" colspan="8">${historyKeyword ? "No matching Stock Inwards found." : "No Stock Inward history found."}</td></tr>`;
         const rangeFirst = historyTotalCount ? ((historyPage-1)*historyPageSize)+1 : 0;
         const rangeLast = Math.min(historyPage*historyPageSize,historyTotalCount);
-        resume.innerHTML=`<button type="button" id="siNewDraft" class="klbs-primary-btn si-new-btn">+ NEW STOCK INWARD</button>${draftsWithSummaries.length?`<section class="si-current-draft"><h2>OPEN STOCK INWARDS</h2>${draftsWithSummaries.map(draftCard).join("")}</section>`:""}<section class="si-recent-history"><h2>RECENT STOCK INWARDS</h2><label class="si-history-search-label" for="siHistorySearch">Search Stock Inward history</label><input id="siHistorySearch" class="si-history-search" type="search" placeholder="Search Stock Inward / Supplier / Invoice..." value="${escapeHtml(historyKeyword)}"><div class="table-container si-history-table-wrap"><table class="si-history-table"><thead><tr><th>STATUS</th><th>STOCK INWARD NO</th><th>DATE</th><th>SUPPLIER</th><th>INVOICE NO</th><th>POSTED UNITS</th><th>VIEW</th><th>PRINT</th></tr></thead><tbody>${historyRows || historyEmpty}</tbody></table></div><div id="siHistoryPagination" class="history-pagination" ${historyTotalCount ? "" : "hidden"}><div class="pagination-controls"><button type="button" id="siHistoryPrevious" class="pagination-nav-btn" ${historyPage<=1?"disabled":""}>Previous</button><span id="siHistoryPageLabel">Page ${historyPage.toLocaleString("en-US")} of ${historyTotalPages.toLocaleString("en-US")}</span><label for="siHistoryPageJump">Jump to page:</label><input id="siHistoryPageJump" type="number" min="1" step="1" inputmode="numeric" value="${historyPage}" max="${historyTotalPages}" aria-label="Jump to Stock Inward history page"><button type="button" id="siHistoryNext" class="pagination-nav-btn" ${historyPage>=historyTotalPages?"disabled":""}>Next</button></div><span id="siHistoryRangeLabel">Showing ${rangeFirst.toLocaleString("en-US")}–${rangeLast.toLocaleString("en-US")} of ${historyTotalCount.toLocaleString("en-US")} Stock Inwards</span></div></section>`;
+        resume.innerHTML=`<div class="si-home-actions"><button type="button" id="siNewDraft" class="klbs-primary-btn si-new-btn">+ NEW STOCK INWARD</button><button type="button" id="siInvoiceConverter" class="klbs-cancel-btn">SUPPLIER INVOICE CONVERTER</button></div>${draftsWithSummaries.length?`<section class="si-current-draft"><h2>OPEN STOCK INWARDS</h2>${draftsWithSummaries.map(draftCard).join("")}</section>`:""}<section class="si-recent-history"><h2>RECENT STOCK INWARDS</h2><label class="si-history-search-label" for="siHistorySearch">Search Stock Inward history</label><input id="siHistorySearch" class="si-history-search" type="search" placeholder="Search Stock Inward / Supplier / Invoice..." value="${escapeHtml(historyKeyword)}"><div class="table-container si-history-table-wrap"><table class="si-history-table"><thead><tr><th>STATUS</th><th>STOCK INWARD NO</th><th>DATE</th><th>SUPPLIER</th><th>INVOICE NO</th><th>POSTED UNITS</th><th>VIEW</th><th>PRINT</th></tr></thead><tbody>${historyRows || historyEmpty}</tbody></table></div><div id="siHistoryPagination" class="history-pagination" ${historyTotalCount ? "" : "hidden"}><div class="pagination-controls"><button type="button" id="siHistoryPrevious" class="pagination-nav-btn" ${historyPage<=1?"disabled":""}>Previous</button><span id="siHistoryPageLabel">Page ${historyPage.toLocaleString("en-US")} of ${historyTotalPages.toLocaleString("en-US")}</span><label for="siHistoryPageJump">Jump to page:</label><input id="siHistoryPageJump" type="number" min="1" step="1" inputmode="numeric" value="${historyPage}" max="${historyTotalPages}" aria-label="Jump to Stock Inward history page"><button type="button" id="siHistoryNext" class="pagination-nav-btn" ${historyPage>=historyTotalPages?"disabled":""}>Next</button></div><span id="siHistoryRangeLabel">Showing ${rangeFirst.toLocaleString("en-US")}–${rangeLast.toLocaleString("en-US")} of ${historyTotalCount.toLocaleString("en-US")} Stock Inwards</span></div></section>`;
         resume.querySelectorAll("[data-id]").forEach(button=>button.onclick=()=>openDraft(Number(button.dataset.id)));
         resume.querySelectorAll("[data-delete-draft]").forEach(button=>button.onclick=()=>deleteDraft(Number(button.dataset.deleteDraft)));
         resume.querySelectorAll("[data-history]").forEach(button=>button.onclick=()=>openDraft(Number(button.dataset.history),{historical:true}));
         resume.querySelectorAll("[data-archive]").forEach(button=>button.onclick=()=>archiveCancelled(Number(button.dataset.archive)));
         resume.querySelectorAll("[data-reprint]").forEach(button=>button.onclick=()=>printHistoricalReceipt(Number(button.dataset.reprint)));
         el("siNewDraft").onclick=()=>createDraft();
+        el("siInvoiceConverter").onclick = () => {
+            const origin = returnDestination;
+            return leavePage(() => showSupplierInvoiceConverter(() => openInventoryStockInward(origin)));
+        };
         const searchInput=el("siHistorySearch");
         searchInput.oninput=()=>{historyKeyword=searchInput.value;historyPage=1;clearTimeout(historySearchTimer);historySearchTimer=setTimeout(()=>showResumeList({focusTarget:"siHistorySearch"}),180);};
         searchInput.onkeydown=event=>{if(event.key==="Enter"){event.preventDefault();clearTimeout(historySearchTimer);historyKeyword=searchInput.value;historyPage=1;showResumeList({focusTarget:"siHistorySearch"});}};
@@ -1213,7 +1217,7 @@
         closeUnresolvedDrawer();
         await showResumeList();
     }
-    async function leavePage() {
+    async function leavePage(nextPage) {
         if (!active) return;
         if (pageMode !== "home") { await returnToHome(); return; }
         clearTimeout(historySearchTimer);
@@ -1222,15 +1226,21 @@
         if (escHandler) document.removeEventListener("keydown",escHandler,true);
         escHandler=null;
         try { await api().stockInwardExit(); } catch (error) { console.error("Stock Inward workspace exit failed", error); }
-        if (returnDestination === "exportData") showExportDataPage();
-        else showInventory();
         const globalBack=el("settingsPageBackBtn");
         globalBack.hidden = previousBackHidden;
         globalBack.textContent = previousBackText;
         globalBack.onclick = previousBackOnclick;
         el("siPageTitle")?.remove();
         globalBack.parentElement.className = previousTopbarClass;
-        const returnFocusId = returnDestination === "exportData" ? "supplierInvoiceConverterCard" : "stockInwardBtn";
+        if (nextPage) {
+            nextPage();
+            return;
+        }
+        if (returnDestination === "workspace") showInventoryWorkspace();
+        else if (returnDestination === "exportData") showExportDataPage();
+        else showInventory();
+        const returnFocusId = returnDestination === "workspace" ? "inventoryStockInwardBtn"
+            : returnDestination === "exportData" ? "supplierInvoiceConverterCard" : "stockInwardBtn";
         requestAnimationFrame(() => document.getElementById(returnFocusId)?.focus());
     }
     window.openStockInwardPage = enterStockInwardPage;

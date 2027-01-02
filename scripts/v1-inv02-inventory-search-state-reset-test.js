@@ -95,6 +95,7 @@ async function run() {
             querySelector: () => createElement("master-stats")
         },
         setSettingsPageBackToSettings: () => {},
+        showDiscountManagement: () => {},
         globalThis: null
     };
     context.globalThis = context;

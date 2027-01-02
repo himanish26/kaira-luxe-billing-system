@@ -320,7 +320,9 @@ function createTables() {
 
                 change_data TEXT,
 
-                created_at TEXT
+                created_at TEXT,
+
+                archived_at TEXT
 
             )
         `);

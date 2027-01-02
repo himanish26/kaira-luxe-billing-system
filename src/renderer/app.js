@@ -341,9 +341,6 @@ const settingsScreen =
 const storeCard =
     document.getElementById("storeCard");
 
-const inventoryCard =
-    document.getElementById("inventoryCard");
-
 const systemStatusCard =
     document.getElementById("systemStatusCard");
 
@@ -360,16 +357,6 @@ let businessOverviewVisible = false;
 
 let f6Timer = null;
 
-    if (inventoryCard) {
-
-    inventoryCard.addEventListener("click", () => {
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   
-    showInventory();
-
-});
-
-}
-   
 const deviceCard =
     document.getElementById("deviceCard");
 
@@ -2303,6 +2290,15 @@ async function returnToDashboard() {
     await loadDashboardSummary();
 }
 
+async function openDayClosingFromBusiness() {
+    if (!(await guardBusyOperation())) return;
+    closeProtectedWorkspaceSessions();
+    hideAllScreens();
+    await showDayClosingPage();
+}
+
+document.getElementById("businessDayClosingBtn")?.addEventListener("click", openDayClosingFromBusiness);
+document.getElementById("businessInventoryBtn")?.addEventListener("click", showInventoryWorkspace);
 document.getElementById("businessDashboardBtn")?.addEventListener("click", returnToDashboard);
 document.getElementById("businessReportsBtn")?.addEventListener("click", openExistingReportsFromBusiness);
 document.getElementById("businessCustomersBtn")?.addEventListener("click", async () => {

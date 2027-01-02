@@ -1,6 +1,7 @@
 const XLSX = require("xlsx");
 const path = require("path");
 const db = require("./database");
+const { discountSellingPrice, validateRate } = require("./discountManagement");
 
 const {
 
@@ -67,7 +68,41 @@ function normalizeProductMasterRow(row) {
 }
 
 
-function importProductsAttempt(filePath) {
+function readProductMasterRows(workbook) {
+    const sheetName = workbook.SheetNames.find(name =>
+        normalizeProductMasterHeader(name) === "product_master") || workbook.SheetNames[0];
+    const sheet = workbook.Sheets[sheetName];
+    if (!sheet) return { products: [], hasVariableValueHeader: false };
+    const header = XLSX.utils.sheet_to_json(sheet, { header: 1, range: 0, blankrows: false })[0] || [];
+    const hasVariableValueHeader = header.some(value => normalizeProductMasterHeader(value) === "variable_value");
+    const products = XLSX.utils.sheet_to_json(sheet, { defval: "" }).map((row, index) => ({
+        ...normalizeProductMasterRow(row), __rowNumber: index + 2,
+        __variableValueHeaderPresent: hasVariableValueHeader
+    }));
+    return { products, hasVariableValueHeader };
+}
+
+function workbookDiscount(value) {
+    return value == null || (typeof value === "string" && !value.trim()) ? null : Number(value);
+}
+
+async function previewProductDiscounts(filePath) {
+    const { products } = readProductMasterRows(XLSX.readFile(filePath));
+    const existing = await new Promise((resolve, reject) => {
+        db.all("SELECT barcode, sku, product_name, COALESCE(discount, 0) AS discount FROM products",
+            (error, rows) => error ? reject(error) : resolve(rows));
+    });
+    const byBarcode = new Map(existing.map(product => [String(product.barcode), product]));
+    return products.flatMap(product => {
+        const barcode = String(product.barcode ?? "").trim();
+        const saved = byBarcode.get(barcode);
+        const excelDiscount = workbookDiscount(product.discount);
+        if (!saved || !validateRate(excelDiscount) || Number(saved.discount) === excelDiscount) return [];
+        return [{ barcode, sku: saved.sku, name: saved.product_name, currentDiscount: Number(saved.discount), excelDiscount }];
+    });
+}
+
+function importProductsAttempt(filePath, approvedDiscounts) {
 
     return new Promise((resolve, reject) => {
 
@@ -80,27 +115,16 @@ function importProductsAttempt(filePath) {
             const workbook =
                 XLSX.readFile(filePath);
 
-            const productMasterSheetName = workbook.SheetNames.find(name =>
-                normalizeProductMasterHeader(name) === "product_master") || workbook.SheetNames[0];
-            const sheet = workbook.Sheets[productMasterSheetName];
+            const { products, hasVariableValueHeader } = readProductMasterRows(workbook);
 
-            const headerRow = XLSX.utils.sheet_to_json(sheet, {
-                header: 1,
-                range: 0,
-                blankrows: false
-            })[0] || [];
-            const hasVariableValueHeader = headerRow.some(header =>
-                normalizeProductMasterHeader(header) === "variable_value");
-
-            const products =
-                XLSX.utils
-                    .sheet_to_json(sheet, { defval: "" })
-                    .map((row, index) => {
-                        const normalized = normalizeProductMasterRow(row);
-                        normalized.__rowNumber = index + 2;
-                        normalized.__variableValueHeaderPresent = hasVariableValueHeader;
-                        return normalized;
-                    });
+            if (approvedDiscounts.size) {
+                const rates = new Map(products.map(product => [String(product.barcode ?? "").trim(), workbookDiscount(product.discount)]));
+                for (const [barcode, approval] of approvedDiscounts) {
+                    if (rates.get(barcode) !== approval.excelDiscount) {
+                        throw new Error(`The workbook changed after preview for ${barcode}. Preview the workbook again.`);
+                    }
+                }
+            }
 
             const openingMrpSheetName = workbook.SheetNames.find(name =>
                 normalizeProductMasterHeader(name) === "opening_mrp_stock");
@@ -220,6 +244,10 @@ function importProductsAttempt(filePath) {
                         product.business_segment = normalizedBusinessSegment;
                     }
 
+                const rate = workbookDiscount(product.discount);
+                if (rate !== null && !validateRate(rate)) {
+                    validationErrors.push(`Row ${rowNumber}: discount must be 0–100 with up to two decimal places.`);
+                }
                 validateNonNegativeNumber(product.mrp, "mrp", rowNumber);
                 validateNonNegativeNumber(product.gst_rate, "gst_rate", rowNumber);
 
@@ -801,7 +829,8 @@ function importProductsAttempt(filePath) {
                                     `
                                     SELECT
                                         id,
-                                        sku
+                                        sku,
+                                        COALESCE(discount, 0) AS discount
                                     FROM products
                                     WHERE barcode = ?
                                     `,
@@ -837,7 +866,6 @@ function importProductsAttempt(filePath) {
                                         if (
                                             !existingProduct
                                         ) {
-
                                             const sku = String(product.sku || "").trim() || allocateSku();
                                             usedSkus.add(sku);
 
@@ -903,8 +931,7 @@ function importProductsAttempt(filePath) {
 
                                                     product.mrp,
 
-                                                    product.discount ??
-                                                    0,
+                                                    workbookDiscount(product.discount) ?? 0,
 
                                                     product.selling_price,
 
@@ -1076,6 +1103,15 @@ function importProductsAttempt(filePath) {
                                             : String(product.sku || "").trim() || String(existingProduct.sku || "").trim()) || allocateSku();
                                         usedSkus.add(sku);
 
+                                        const uploadedDiscount = workbookDiscount(product.discount);
+                                        const savedDiscount = Number(existingProduct.discount);
+                                        const approval = approvedDiscounts.get(barcode);
+                                        const discount = approval ? uploadedDiscount : savedDiscount;
+                                        const sellingPrice = uploadedDiscount === savedDiscount ||
+                                            (uploadedDiscount === null && savedDiscount === 0)
+                                            ? product.selling_price
+                                            : discountSellingPrice(product.mrp, discount);
+
                                         db.run(
                                             `
                                             UPDATE products
@@ -1159,10 +1195,9 @@ function importProductsAttempt(filePath) {
 
                                                 product.mrp,
 
-                                                product.discount ??
-                                                0,
+                                                discount,
 
-                                                product.selling_price,
+                                                sellingPrice,
 
                                                 product.cost_price,
 
@@ -1277,19 +1312,36 @@ function importProductsAttempt(filePath) {
                             }
                         );
                                 };
-                                const allocationParams = scheduledBarcodes;
-                                if (!allocationParams.length) {
-                                    processProducts();
-                                    return;
-                                }
-                                db.all(`SELECT barcode FROM products WHERE barcode IN (${allocationParams.map(() => "?").join(",")})`, allocationParams, (allocationError, existingAllocatedProducts) => {
-                                    if (allocationError) { failImport(allocationError); return; }
-                                    if ((existingAllocatedProducts || []).length && !resetPendingImport) {
-                                        const existingBarcodes = existingAllocatedProducts.map(row => row.barcode).join(", ");
-                                        failImport(new Error(`Opening MRP Stock can only be applied while creating a fresh inventory. These scheduled barcode(s) already exist in KLBS: ${existingBarcodes}. No stock was changed.`));
+                                const checkOpeningAllocations = () => {
+                                    if (!scheduledBarcodes.length) {
+                                        processProducts();
                                         return;
                                     }
-                                    processProducts();
+                                    db.all(`SELECT barcode FROM products WHERE barcode IN (${scheduledBarcodes.map(() => "?").join(",")})`, scheduledBarcodes, (allocationError, existingAllocatedProducts) => {
+                                        if (allocationError) { failImport(allocationError); return; }
+                                        if ((existingAllocatedProducts || []).length && !resetPendingImport) {
+                                            const existingBarcodes = existingAllocatedProducts.map(row => row.barcode).join(", ");
+                                            failImport(new Error(`Opening MRP Stock can only be applied while creating a fresh inventory. These scheduled barcode(s) already exist in KLBS: ${existingBarcodes}. No stock was changed.`));
+                                            return;
+                                        }
+                                        processProducts();
+                                    });
+                                };
+
+                                if (!approvedDiscounts.size) {
+                                    checkOpeningAllocations();
+                                    return;
+                                }
+                                db.all("SELECT barcode, COALESCE(discount, 0) AS discount FROM products", (discountError, savedProducts) => {
+                                    if (discountError) { failImport(discountError); return; }
+                                    const savedRates = new Map(savedProducts.map(row => [String(row.barcode), Number(row.discount)]));
+                                    for (const [barcode, approval] of approvedDiscounts) {
+                                        if (savedRates.get(barcode) !== approval.currentDiscount) {
+                                            failImport(new Error(`The discount for ${barcode} changed after preview. Preview the workbook again.`));
+                                            return;
+                                        }
+                                    }
+                                    checkOpeningAllocations();
                                 });
                             }
                         );
@@ -1329,7 +1381,7 @@ function safeImportFailureReason(error) {
     return raw.slice(0, 500) || "Unexpected import error";
 }
 
-function importProducts(filePath) {
+function importProducts(filePath, approvedDiscounts = new Map()) {
     const fileName = path.basename(String(filePath || ""));
     const recordFailure = async error => {
         try {
@@ -1338,7 +1390,7 @@ function importProducts(filePath) {
             console.error("Product Import Failure Log Error:", logError);
         }
     };
-    return importProductsAttempt(filePath).then(async result => {
+    return importProductsAttempt(filePath, approvedDiscounts).then(async result => {
         if (!result || result.success !== true) {
             await recordFailure(result?.error);
         }
@@ -1352,6 +1404,7 @@ function importProducts(filePath) {
 
 module.exports = {
 
-    importProducts
+    importProducts,
+    previewProductDiscounts
 
 };

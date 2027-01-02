@@ -26,7 +26,7 @@ function showExportDataPage() {
 
     document.getElementById("exportBusinessDataCard")?.addEventListener("click", () => showComingSoon("Export Business Data"));
     const converterCard = document.getElementById("supplierInvoiceConverterCard");
-    converterCard?.addEventListener("click", showSupplierInvoiceConverter);
+    converterCard?.addEventListener("click", () => showSupplierInvoiceConverter());
     converterCard?.addEventListener("keydown", event => {
         if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
@@ -35,13 +35,13 @@ function showExportDataPage() {
     });
 }
 
-function showSupplierInvoiceConverter() {
+function showSupplierInvoiceConverter(returnToStockInward) {
     renderSettingsPage({
         title: "SUPPLIER INVOICE CONVERTER",
         icon: "🧾",
         subtitle: "Prepare a supplier invoice as a KLBS Stock Inward workbook.",
-        backText: "← Import & Export",
-        backAction: showExportDataPage,
+        backText: returnToStockInward ? "← Stock Inward" : "← Import & Export",
+        backAction: returnToStockInward || showExportDataPage,
         content: `
 <section class="integration-section supplier-invoice-converter">
     <div class="integration-outbox">

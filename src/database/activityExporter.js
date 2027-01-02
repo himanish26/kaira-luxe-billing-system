@@ -16,8 +16,8 @@ function getActivityRows() {
     });
 }
 
-async function exportActivityLog() {
-    const rows = await getActivityRows();
+async function exportActivityLog(archiveRows, cutoff) {
+    const rows = archiveRows ?? await getActivityRows();
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet("Activity Log");
     sheet.columns = [
@@ -42,9 +42,12 @@ async function exportActivityLog() {
     const timestamp = getActivityTimestamp();
     const [dd, month, yyyy] = timestamp.activity_date.split(" ");
     const result = await dialog.showSaveDialog({
-        defaultPath: `KL_Activity_Log_${dd}_${month}_${yyyy}.xlsx`
+        defaultPath: cutoff ? `KL_Activity_Archive_before_${cutoff}.xlsx` : `KL_Activity_Log_${dd}_${month}_${yyyy}.xlsx`
     });
-    if (result.canceled) return { success: false, cancelled: true };
+    if (result.canceled || !result.filePath) return { success: false, cancelled: true };
+    if (cutoff && path.extname(result.filePath).toLowerCase() !== ".xlsx") {
+        throw new Error("Save the archive as an .xlsx file.");
+    }
 
     await workbook.xlsx.writeFile(result.filePath);
     return {

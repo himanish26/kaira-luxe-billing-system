@@ -17,12 +17,13 @@ const dashboard = html.match(/<div id="dashboardScreen"[\s\S]*?<div class="dashb
 assert(dashboard, "Dashboard primary action grid exists");
 const dashboardButtonIds = [...dashboard.matchAll(/<button id="([^"]+)"/g)].map(match => match[1]);
 assert.deepStrictEqual(dashboardButtonIds, ["newBillBtn", "billHistoryBtn", "reportsBtn", "settingsBtn"], "Dashboard retains exactly four primary actions in the original order");
+assert(!html.includes('id="dashboardDayClosingBtn"'), "Day Closing is reached through Business");
 assert.match(dashboard, /<button id="reportsBtn">\s*BUSINESS\s*<\/button>/, "the existing Reports action is relabelled Business");
 
 for (const id of ["businessScreen", "customersScreen", "accountingDataScreen", "supplierManagementScreen"]) {
     assert(html.includes(`id="${id}"`), `${id} full-page destination exists`);
 }
-for (const id of ["businessReportsBtn", "businessCustomersBtn", "businessSuppliersBtn", "businessAccountingBtn"]) {
+for (const id of ["businessReportsBtn", "businessCustomersBtn", "businessSuppliersBtn", "businessAccountingBtn", "businessInventoryBtn", "businessDayClosingBtn"]) {
     assert(html.includes(`id="${id}"`), `${id} is an implemented Business section action`);
 }
 for (const [id, icon, title, description] of [
@@ -102,12 +103,24 @@ assert.match(businessCss, /align-items:\s*center[\s\S]*?text-align:\s*center/);
 assert.match(businessCss, /transform:\s*translateY\(-8px\)/, "Business hover follows the existing System elevation convention");
 assert.match(read("src/renderer/styles/settings.css"), /\.settings-card\{[\s\S]*?border-radius:\s*24px[\s\S]*?box-shadow:\s*0 10px 30px/, "System visual reference remains intact");
 
-// Legacy Bill History and settings routes remain present; System opens the combined data tools page.
+// Operational navigation is in Business. System retains diagnostics.
 assert.match(app, /historyBackBtn[\s\S]*?dashboardScreen\.style\.display = "block"/);
 assert.match(app, /settingsDashboardBtn[\s\S]*?dashboardScreen\.style\.display = "block"/);
-assert.match(read("src/renderer/modules/system.js"), /Data Import &amp; Export[\s\S]*?showExportDataPage/, "System data card opens the combined Import & Export page");
-assert.match(read("src/renderer/modules/system/exportData.js"), /function showExportDataPage\(\)/, "combined Import & Export page remains available");
-assert.match(read("src/renderer/modules/system/exportData.js"), /id="supplierInvoiceConverterCard"[\s\S]*?Supplier Invoice Converter/, "Import & Export page includes the supplier invoice conversion entry point");
+const settingsMarkup = html.slice(html.indexOf('id="settingsScreen"'), html.indexOf('id="settingsPage"'));
+const systemMenu = read("src/renderer/modules/system.js");
+const inventory = read("src/renderer/modules/inventory.js");
+assert(!settingsMarkup.includes('id="inventoryCard"'));
+assert(!settingsMarkup.includes('id="integrationsCard"'));
+assert(!systemMenu.includes('id="dayClosingCard"'));
+assert.match(systemMenu, /diagnosticsCard[\s\S]*?showSystemHealthPage/);
+assert.doesNotMatch(systemMenu, /exportCard|showExportDataPage/, "System no longer links to Data Import & Export");
+assert.match(app, /businessInventoryBtn[^\n]*showInventoryWorkspace/);
+assert.match(app, /businessDayClosingBtn[^\n]*openDayClosingFromBusiness/);
+assert.match(inventory, /aria-label="Inventory sections">\s*<button id="inventoryProductMasterBtn"/);
+assert.match(inventory, /inventoryStockInwardBtn[^\n]*openInventoryStockInward\("workspace"\)/);
+assert.match(inventory, /inventoryStockOutwardBtn[^\n]*openInventoryStockOutward\("workspace"\)/);
+assert.match(inventory, /inventoryProductMasterBtn[^\n]*showInventory/);
+assert.match(read("src/renderer/modules/stockInward.js"), /siInvoiceConverter[^\n]*onclick[\s\S]*?showSupplierInvoiceConverter/);
 assert.match(app, /getCurrentStoreIdentity\(\)[\s\S]*?storeNameValue[\s\S]*?storeCodeValue[\s\S]*?storeStatusValue/, "Settings Store Information resolves Code, Name, and Status through the current Store authority");
 assert(!app.includes("accountingStoreManagementBtn") && !app.includes("accountingStoreManagementView"), "Accounting & Data no longer has a Store Management route");
 

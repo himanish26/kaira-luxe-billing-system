@@ -259,19 +259,6 @@
 
             </div>
 
-            <div class="settings-card" id="inventoryCard">
-
-                <div class="settings-icon">📦</div>
-
-                <h2>Inventory</h2>
-
-                <p>
-                    Import Products<br>
-                    Product Master
-                </p>
-
-            </div>
-
             <div class="settings-card" id="deviceCard">
 
                 <div class="settings-icon">🖨</div>
@@ -1990,10 +1977,25 @@ returned after purchase.
             <p>Management and back-office workspace</p>
         </header>
         <nav class="business-workspace-grid" aria-label="Business sections">
+            <button id="businessDayClosingBtn" class="business-workspace-card" type="button">
+                <span class="business-workspace-icon" aria-hidden="true">🌙</span>
+                <strong>DAY CLOSING</strong>
+                <span class="business-workspace-description">Close, re-open and review business days</span>
+            </button>
+            <button id="businessInventoryBtn" class="business-workspace-card" type="button">
+                <span class="business-workspace-icon" aria-hidden="true">📦</span>
+                <strong>INVENTORY</strong>
+                <span class="business-workspace-description">Stock Inward, Stock Outward and Product Master</span>
+            </button>
             <button id="businessReportsBtn" class="business-workspace-card" type="button">
                 <span class="business-workspace-icon" aria-hidden="true">📊</span>
                 <strong>REPORTS</strong>
                 <span class="business-workspace-description">Sales, inventory, payments and<br>business reports</span>
+            </button>
+            <button id="businessAccountingBtn" class="business-workspace-card" type="button">
+                <span class="business-workspace-icon" aria-hidden="true">🧾</span>
+                <strong>ACCOUNTING &amp; DATA</strong>
+                <span class="business-workspace-description">Expenses, profitability and supplier accounts</span>
             </button>
             <button id="businessCustomersBtn" class="business-workspace-card" type="button">
                 <span class="business-workspace-icon" aria-hidden="true">👥</span>
@@ -2004,11 +2006,6 @@ returned after purchase.
                 <span class="business-workspace-icon" aria-hidden="true">🏭</span>
                 <strong>SUPPLIERS</strong>
                 <span class="business-workspace-description">Supplier directory, profiles and<br>purchase relationships</span>
-            </button>
-            <button id="businessAccountingBtn" class="business-workspace-card" type="button">
-                <span class="business-workspace-icon" aria-hidden="true">🧾</span>
-                <strong>ACCOUNTING &amp; DATA</strong>
-                <span class="business-workspace-description">Expenses, profitability and supplier accounts</span>
             </button>
         </nav>
     </div>
@@ -2843,6 +2840,7 @@ style="display:none;">
 <!-- Main Settings pages -->
 <script src="modules/settings.js"></script>
 <script src="components/klbsDrawer.js"></script>
+<script src="modules/discountManagement.js"></script>
 <script src="modules/inventory.js"></script>
 <script src="modules/stockInward.js"></script>
 <script src="modules/stockOutward.js"></script>

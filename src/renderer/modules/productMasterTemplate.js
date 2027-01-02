@@ -71,6 +71,10 @@ window.productMasterTemplate = `
 
     </button>
 
+    <button id="discountManagementBtn" type="button" class="dashboard-btn">
+        🏷️ Discount Management
+    </button>
+
 </div>
 
 </div>

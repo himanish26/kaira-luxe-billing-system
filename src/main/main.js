@@ -410,11 +410,17 @@ const { exportManagementPnlFinancialYear, managementPnlFilename } = require("../
 
 const {
 
-    importProducts
+    importProducts,
+    previewProductDiscounts
 
 } = require(
     "../database/importProducts"
 );
+
+const { readDiscountCatalogue, saveProductDiscounts } = require("../database/discountManagement");
+let selectedProductWorkbook = null;
+let productMasterWritesInProgress = 0;
+let activityArchiveInProgress = false;
 
 const inventoryTransactionService = require("../database/inventoryTransactionService");
 const stockInwardService = require("../database/stockInwardService");
@@ -455,6 +461,8 @@ const {
     searchActivities,
     getActivityPage,
     archiveActivities,
+    previewActivityArchive,
+    readActivityArchiveRows,
     logActivity
 
 } = require("../database/activityService");
@@ -474,7 +482,6 @@ const {
     logRestoreCompleted,
     logRestoreFailed,
 
-    logActivityArchived,
 
     logDataExported,
 
@@ -1083,7 +1090,9 @@ app.whenReady().then(async () => {
 
 ipcMain.handle(
     'select-excel-file',
-    async () => {
+    async event => {
+        if (!mainWindow || event.sender !== mainWindow.webContents) return null;
+        selectedProductWorkbook = null;
 
         const result =
             await dialog.showOpenDialog({
@@ -1108,7 +1117,11 @@ ipcMain.handle(
 
         }
 
-        return result.filePaths[0] || null;
+        const filePath = result.filePaths[0] || null;
+        if (filePath) {
+            selectedProductWorkbook = { filePath, senderId: event.sender.id, discounts: null };
+        }
+        return filePath;
 
     }
 );
@@ -1467,34 +1480,87 @@ ipcMain.handle("security:configure-manager-pin", (event, data, grant) => {
     );
 });
 
-ipcMain.handle(
-    'import-products',
-    async (event, filePath, grant) => {
-
-        try {
-
-            requireSecurityGrant(grant, "PRODUCT_IMPORT");
-
-            const result = await importProducts(filePath);
-
-return result;
-
-        } catch (error) {
-
-    console.error(error);
-
-    return {
-
-        success: false,
-
-        error: error.message
-
-    };
-
+function requireDiscountRenderer(event) {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error("Unauthorized Product Master request.");
+    if (isRestoreInProgress()) throw new Error("Product Master is unavailable during database restore.");
 }
 
+function productWorkbookSelection(event, filePath) {
+    requireDiscountRenderer(event);
+    if (selectedProductWorkbook?.senderId !== event.sender.id || selectedProductWorkbook.filePath !== filePath) {
+        throw new Error("Choose the Product Master workbook again.");
+    }
+    return selectedProductWorkbook;
+}
+
+ipcMain.handle("preview-product-discounts", async (event, filePath) => {
+    try {
+        const selection = productWorkbookSelection(event, filePath);
+        await databaseReady;
+        const discounts = await previewProductDiscounts(filePath);
+        if (productWorkbookSelection(event, filePath) !== selection) {
+            throw new Error("The selected workbook changed. Preview it again.");
+        }
+        selection.discounts = new Map(discounts.map(row => [row.barcode, row]));
+        return { success: true, discounts };
+    } catch (error) {
+        return { success: false, error: error.message };
+    }
+});
+
+ipcMain.handle(
+    'import-products',
+    async (event, filePath, grant, approvedBarcodes = []) => {
+        try {
+            await databaseReady;
+            const selection = productWorkbookSelection(event, filePath);
+            if (!selection.discounts || !Array.isArray(approvedBarcodes) || approvedBarcodes.length > selection.discounts.size ||
+                approvedBarcodes.some(barcode => !selection.discounts.has(barcode))) {
+                throw new Error("Choose discount changes from the current workbook preview.");
+            }
+            requireSecurityGrant(grant, "PRODUCT_IMPORT");
+            selectedProductWorkbook = null;
+            const approved = new Map(approvedBarcodes.map(barcode => [barcode, selection.discounts.get(barcode)]));
+            productMasterWritesInProgress++;
+            try {
+                return await importProducts(filePath, approved);
+            } finally {
+                productMasterWritesInProgress--;
+            }
+        } catch (error) {
+            console.error(error);
+            return { success: false, error: error.message };
+        }
     }
 );
+
+ipcMain.handle("discount-management:list", async event => {
+    try {
+        requireDiscountRenderer(event);
+        await databaseReady;
+        requireDiscountRenderer(event);
+        return { success: true, products: await readDiscountCatalogue(database) };
+    } catch (error) {
+        return { success: false, error: error.message };
+    }
+});
+
+ipcMain.handle("discount-management:save", async (event, grant, entries, reason) => {
+    try {
+        requireDiscountRenderer(event);
+        requireSecurityGrant(grant, "PRODUCT_DISCOUNT_UPDATE");
+        await databaseReady;
+        requireDiscountRenderer(event);
+        productMasterWritesInProgress++;
+        try {
+            return { success: true, count: await saveProductDiscounts(database.databasePath, entries, reason) };
+        } finally {
+            productMasterWritesInProgress--;
+        }
+    } catch (error) {
+        return { success: false, error: error.message };
+    }
+});
 
 ipcMain.handle(
     'get-product',
@@ -4202,6 +4268,12 @@ ipcMain.handle(
     ) => {
 
         requireSecurityGrant(grant, "RESTORE");
+        if (activityArchiveInProgress) {
+            return { success: false, error: "Wait for the Activity Log archive to finish, then retry the restore." };
+        }
+        if (productMasterWritesInProgress) {
+            return { success: false, error: "Wait for Product Master to finish saving, then retry the restore." };
+        }
 
         const normalizedMode = ["FULL", "DATABASE_ONLY", "INTEGRATIONS_ONLY"].includes(mode) ? mode : "FULL";
         let result;
@@ -4669,92 +4741,39 @@ ipcMain.handle(
    ARCHIVE ACTIVITY LOG
 =========================================== */
 
-ipcMain.handle(
-
-    "activity:archive",
-
-    async (event, grant) => {
-
-        try {
-
-            requireSecurityGrant(grant, "ACTIVITY_ARCHIVE");
-
-            // 1. Export Excel
-            const exportResult =
-                await exportActivityLog();
-
-            if (
-                !exportResult.success
-            ) {
-
-                return exportResult;
-
-            }
-
-            // 2. Delete activities
-            const archiveResult =
-                await archiveActivities(
-                    exportResult.rowCount
-                );
-
-            // 3. Create archive log
-            let activityWarning = null;
-
-            try {
-
-                await logActivityArchived(
-                    exportResult.fileName,
-                    archiveResult.deleted
-                );
-
-            }
-
-            catch (logError) {
-
-                activityWarning =
-                    "Activity Log archive completed, but its marker could not be recorded.";
-
-                console.error(
-                    "Activity archive marker failed:",
-                    logError.message
-                );
-
-            }
-
-            return {
-
-                success: true,
-
-                fileName:
-                    exportResult.fileName,
-
-                removedCount:
-                    archiveResult.deleted,
-
-                activityWarning
-
-            };
-
-        }
-
-        catch (error) {
-
-            console.error(error);
-
-            return {
-
-                success: false,
-
-                message:
-                    error.message
-
-            };
-
-        }
-
+ipcMain.handle("activity:archive-preview", async (event, cutoff) => {
+    try {
+        if (event.sender !== mainWindow?.webContents) throw new Error("Invalid Activity Log request.");
+        await databaseReady;
+        if (isRestoreInProgress()) throw new Error("Wait for database restore to finish.");
+        return { success: true, count: await previewActivityArchive(cutoff) };
+    } catch (error) {
+        return { success: false, message: error.message };
     }
+});
 
-);
+ipcMain.handle("activity:archive", async (event, grant, cutoff, expectedCount) => {
+    try {
+        if (event.sender !== mainWindow?.webContents) throw new Error("Invalid Activity Log request.");
+        await databaseReady;
+        if (isRestoreInProgress() || activityArchiveInProgress) throw new Error("An archive or restore is in progress.");
+        requireSecurityGrant(grant, "ACTIVITY_ARCHIVE");
+        if (!Number.isSafeInteger(expectedCount) || expectedCount < 1) throw new Error("Preview the archive first.");
+        activityArchiveInProgress = true;
+        try {
+            const rows = await readActivityArchiveRows(cutoff);
+            if (rows.length !== expectedCount) throw new Error("The matching count changed. Preview the archive again.");
+            const exported = await exportActivityLog(rows, cutoff);
+            if (!exported.success) return exported;
+            const archived = await archiveActivities(cutoff, rows, exported.fileName);
+            return { success: true, fileName: exported.fileName, archivedCount: archived.archived };
+        } finally {
+            activityArchiveInProgress = false;
+        }
+    } catch (error) {
+        return { success: false, message: error.message };
+    }
+});
 
 ipcMain.handle(
 

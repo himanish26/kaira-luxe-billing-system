@@ -77,21 +77,6 @@ backAction: () => {
 
 </div>
 
-<div
-    class="settings-card"
-    id="dayClosingCard">
-
-    <div class="settings-icon">🌙</div>
-
-    <h2>Day Closing</h2>
-
-    <p>
-        Close Business Day<br>
-        Backup & Exit
-    </p>
-
-</div>
-
     <div
         class="settings-card"
         id="activityLogCard">
@@ -116,18 +101,6 @@ backAction: () => {
 
     </div>
 
-    <div
-        class="settings-card"
-        id="exportCard">
-
-        <div class="settings-icon">📤</div>
-
-        <h2>Data Import &amp; Export</h2>
-
-        <p>Export business data<br>Prepare supplier invoices</p>
-
-    </div>
-
 </div>
 
 `
@@ -142,19 +115,6 @@ if (backupCard) {
     backupCard.addEventListener(
         "click",
         showBackupPage
-    );
-
-}
-
-
-const dayClosingCard =
-    document.getElementById("dayClosingCard");
-
-if (dayClosingCard) {
-
-    dayClosingCard.addEventListener(
-        "click",
-        showDayClosingPage
     );
 
 }
@@ -181,19 +141,6 @@ if (diagnosticsCard) {
 diagnosticsCard.addEventListener(
     "click",
     showSystemHealthPage
-);
-
-}
-
-
-const exportCard =
-    document.getElementById("exportCard");
-
-if (exportCard) {
-
-exportCard.addEventListener(
-    "click",
-    showExportDataPage
 );
 
 }

@@ -59,7 +59,7 @@ async function child(tempRoot) {
         pathAuthority.normalizeForComparison(expectedDatabasePath), "SQLite main path matches before test seed");
     assert(fs.existsSync(activeDatabasePath), "disposable test SQLite file exists before seed");
     await seed(db);
-    const { getActivityPage } = require("../src/database/activityService");
+    const { getActivityPage, previewActivityArchive, readActivityArchiveRows, archiveActivities } = require("../src/database/activityService");
 
     const all = await getActivityPage({ page: 1, pageSize: 100, keyword: "" });
     assert.strictEqual(all.totalCount, 208, "empty search returns the normal Activity Log set");
@@ -108,6 +108,47 @@ async function child(tempRoot) {
     assert.strictEqual(whitespace.totalCount, 1, "leading/trailing whitespace is trimmed");
     const cleared = await getActivityPage({ page: 1, pageSize: 100, keyword: "   " });
     assert.strictEqual(cleared.totalCount, 208, "whitespace-only search restores the normal set");
+
+    const filtered = await getActivityPage({ keyword: "system", hideRoutine: true });
+    assert.strictEqual(filtered.totalCount, 0, "successful app starts are hidden");
+    await run(db, "UPDATE activities SET created_at='2020-01-01T18:29:59Z' WHERE reference_no='APP-1'");
+    await run(db, "UPDATE activities SET created_at='2020-01-01T18:30:00Z' WHERE reference_no='BILL-001'");
+    await run(db, `INSERT INTO activities(category, action, status, created_at, reference_no)
+        VALUES ('BACKUP', 'AUTOMATIC_BACKUP_CREATED', 'FAILED', '2020-01-01T18:29:00Z', 'BACKUP-FAILED')`);
+    await run(db, `INSERT INTO activities(category, action, status, created_at, reference_no)
+        VALUES ('BACKUP', 'AUTOMATIC_BACKUP_CREATED', 'SUCCESS', '2020-01-01T18:30:00Z', 'BACKUP-SUCCESS')`);
+    const backups = await getActivityPage({ keyword: "backup", hideRoutine: true });
+    assert.deepStrictEqual(backups.activities.map(row => row.reference_no), ["BACKUP-FAILED"]);
+    assert.strictEqual(await previewActivityArchive("2020-01-02"), 2, "cutoff excludes midnight in India");
+    assert.throws(() => previewActivityArchive("2020-02-30"), /valid cutoff/);
+
+    const { dialog } = require("electron");
+    const { exportActivityLog } = require("../src/database/activityExporter");
+    const scopedRows = await readActivityArchiveRows("2020-01-02");
+    dialog.showSaveDialog = async () => ({ canceled: true });
+    assert.strictEqual((await exportActivityLog(scopedRows, "2020-01-02")).cancelled, true);
+    assert.strictEqual(await previewActivityArchive("2020-01-02"), 2);
+
+    const archivePath = path.join(tempRoot, "activity-archive.xlsx");
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: archivePath });
+    const exported = await exportActivityLog(scopedRows, "2020-01-02");
+    const workbook = new (require("exceljs").Workbook)();
+    await workbook.xlsx.readFile(archivePath);
+    assert.strictEqual(workbook.getWorksheet("Activity Log").rowCount, 3);
+    assert.strictEqual(exported.rowCount, 2);
+
+    await run(db, "UPDATE activities SET details='changed during export' WHERE reference_no='APP-1'");
+    await assert.rejects(archiveActivities("2020-01-02", scopedRows, exported.fileName), /changed during export/);
+    assert.strictEqual(await previewActivityArchive("2020-01-02"), 2);
+    const currentRows = await readActivityArchiveRows("2020-01-02");
+    const refreshedExport = await exportActivityLog(currentRows, "2020-01-02");
+    assert.strictEqual((await archiveActivities("2020-01-02", currentRows, refreshedExport.fileName)).archived, 2);
+    assert.strictEqual(await previewActivityArchive("2020-01-02"), 0);
+    assert.strictEqual((await getActivityPage({ keyword: "billing" })).totalCount, 1);
+    assert.strictEqual((await getActivityPage({ keyword: "activity" })).activities[0].action, "ACTIVITY_LOG_ARCHIVED");
+    const { getActivities } = require("../src/database/activityService");
+    assert((await getActivities()).some(row => row.reference_no === "APP-1" && row.archived_at),
+        "archived activity stays available to internal audit and operational lookups");
 
     await close(db);
     console.log("LOG-01 Activity Log search regression: PASS");

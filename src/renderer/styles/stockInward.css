@@ -48,6 +48,8 @@
 .si-card-actions .si-open-reprint { border-color: var(--primary); background: #fff; color: var(--primary); }
 .si-card-actions .si-open-reprint:hover:not(:disabled) { background: #f7e8ee; }
 .si-new-btn { min-height: 50px; margin: 0 0 12px; padding: 0 24px; font-size: 17px; }
+.si-home-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
+.si-home-actions .si-new-btn { margin: 0; }
 .si-new-draft-guidance { margin: 4px 0 22px; color: #665a60; font-size: 14px; }
 .si-other-drafts { margin-top: 14px; }
 .si-other-drafts h3 { margin: 0 0 8px; color: #665a60; font-size: 14px; }

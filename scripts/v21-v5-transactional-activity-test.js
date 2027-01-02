@@ -22,7 +22,7 @@ async function main() {
     await run(db, `CREATE TABLE activities (
         id INTEGER PRIMARY KEY AUTOINCREMENT, activity_date TEXT, activity_time TEXT,
         category TEXT, action TEXT, details TEXT, user_name TEXT, status TEXT,
-        entity_type TEXT, reference_no TEXT, change_data TEXT, created_at TEXT
+        entity_type TEXT, reference_no TEXT, change_data TEXT, created_at TEXT, archived_at TEXT
     )`);
     await run(db, "BEGIN IMMEDIATE TRANSACTION");
     const rolledBack = await appendActivityInTransaction(db, {

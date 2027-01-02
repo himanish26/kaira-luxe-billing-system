@@ -38,6 +38,59 @@ function applyInventoryInitializationState(status) {
    OPEN PRODUCT MASTER
 =========================================== */
 
+function showInventoryWorkspace() {
+    hideAllScreens();
+    renderSettingsPage({
+        title: "INVENTORY",
+        icon: "📦",
+        subtitle: "Manage product data and stock movements",
+        backText: "← Business",
+        backAction: showBusinessWorkspace,
+        content: `
+            <nav class="business-workspace-grid" aria-label="Inventory sections">
+                <button id="inventoryProductMasterBtn" class="business-workspace-card" type="button">
+                    <span class="business-workspace-icon" aria-hidden="true">📦</span>
+                    <strong>PRODUCT MASTER</strong>
+                    <span class="business-workspace-description">Catalogue, imports and discounts</span>
+                </button>
+                <button id="inventoryStockInwardBtn" class="business-workspace-card" type="button">
+                    <span class="business-workspace-icon" aria-hidden="true">📥</span>
+                    <strong>STOCK INWARD</strong>
+                    <span class="business-workspace-description">Receive stock and review inward history</span>
+                </button>
+                <button id="inventoryStockOutwardBtn" class="business-workspace-card" type="button">
+                    <span class="business-workspace-icon" aria-hidden="true">📤</span>
+                    <strong>STOCK OUTWARD</strong>
+                    <span class="business-workspace-description">Record outward stock and review history</span>
+                </button>
+            </nav>`
+    });
+    document.getElementById("inventoryStockInwardBtn").onclick = () => openInventoryStockInward("workspace");
+    document.getElementById("inventoryStockOutwardBtn").onclick = () => openInventoryStockOutward("workspace");
+    document.getElementById("inventoryProductMasterBtn").onclick = showInventory;
+}
+
+async function openInventoryStockInward(returnTo) {
+    const grant = await window.requestOptionalManagerAuthorization("INVENTORY_INWARD");
+    if (grant === null) return;
+    try {
+        const authorized = await window.electronAPI.stockInwardEnter(grant);
+        if (authorized) await window.openStockInwardPage?.({ returnTo });
+    } catch (error) {
+        alert(error.message || "Stock Inward access could not be opened.");
+    }
+}
+
+async function openInventoryStockOutward(returnTo) {
+    const grant = await window.requestOptionalManagerAuthorization("INVENTORY_OUTWARD");
+    if (grant === null) return;
+    try {
+        await window.openStockOutwardPage?.(grant, { returnTo });
+    } catch (error) {
+        alert(error.message || "Stock Outward access could not be opened.");
+    }
+}
+
 function showInventory() {
 
     // Inventory navigation is a fresh-entry boundary. Active search and
@@ -61,7 +114,11 @@ function showInventory() {
 
     settingsPage.style.display = "block";
 
-    setSettingsPageBackToSettings();
+    const back = document.getElementById("settingsPageBackBtn");
+    if (back) {
+        back.textContent = "← Inventory";
+        back.onclick = showInventoryWorkspace;
+    }
 
     settingsPageContent.innerHTML =
         window.productMasterTemplate;
@@ -85,8 +142,10 @@ window.showInventory = showInventory;
 =========================================== */
 
 async function loadLastImport() {
+    const importCard = document.getElementById("lastImportCard");
     try {
         const summary = await window.electronAPI.getInventorySummary();
+        if (!importCard?.isConnected) return;
         applyInventoryInitializationState(summary.opening_stock_status);
 
         if (inventoryResetPending) return;
@@ -94,6 +153,7 @@ async function loadLastImport() {
         const info =
             await window.electronAPI.getLastImport();
 
+        if (!importCard.isConnected) return;
         const file = document.getElementById("lastImportFile");
         const date = document.getElementById("lastImportDate");
         const count = document.getElementById("lastImportCount");
@@ -122,12 +182,14 @@ async function loadLastImport() {
 
 async function loadInventorySummary() {
 
+    const total = document.getElementById("inventoryTotalQuantity");
     const summary =
         await window.electronAPI.getInventorySummary();
 
+    if (!total?.isConnected) return;
     applyInventoryInitializationState(summary.opening_stock_status);
 
-    document.getElementById("inventoryTotalQuantity").textContent =
+    total.textContent =
         Number(summary.total_inventory || 0).toLocaleString("en-IN");
 
     document.getElementById("inventoryProductCount").textContent =
@@ -349,7 +411,7 @@ function renderInventoryProducts(products) {
    IMPORT PRODUCT MASTER
 =========================================== */
 
-async function importProductMaster(grant){
+async function importProductMaster(){
 
 
     const importBtn =
@@ -359,9 +421,6 @@ async function importProductMaster(grant){
 
     importBtn.textContent =
         "⏳ Importing...";
-
-    const downloadTemplateBtn =
-    document.getElementById("downloadTemplateBtn");
 
     try {
         const filePath = await window.electronAPI.selectExcelFile();
@@ -375,7 +434,13 @@ async function importProductMaster(grant){
             return;
         }
 
-        const result = await window.electronAPI.importProducts(filePath, grant);
+        const preview = await window.electronAPI.previewProductDiscounts(filePath);
+        if (!preview.success) throw new Error(preview.error);
+        const approved = preview.discounts.length ? await reviewImportedDiscounts(preview.discounts) : [];
+        if (approved === null) return;
+        const grant = await requestAdminAuthorization("PRODUCT_IMPORT");
+        if (!grant) return;
+        const result = await window.electronAPI.importProducts(filePath, grant, approved);
 
         if (result.success) {
             alert(
@@ -829,17 +894,7 @@ function initializeInventoryEvents() {
     const pageJumpInput =
         document.getElementById("inventoryPageJump");
 
-    if (importBtn)
-
-    importBtn.onclick = () => {
-
-        requireAdminAuthorization("PRODUCT_IMPORT", grant => {
-
-            importProductMaster(grant);
-
-        });
-
-    };
+    if (importBtn) importBtn.onclick = importProductMaster;
 
     if (downloadTemplateBtn)
 
@@ -884,6 +939,9 @@ function initializeInventoryEvents() {
 
     };
 
+    const discountButton = document.getElementById("discountManagementBtn");
+    if (discountButton) discountButton.onclick = showDiscountManagement;
+
     if (refreshBtn)
         refreshBtn.onclick = refreshInventory;
 
@@ -904,34 +962,8 @@ function initializeInventoryEvents() {
 
             /* STOCK INWARD */
 
-    if (stockInwardBtn) {
-
-        stockInwardBtn.onclick = async () => {
-            const grant = await window.requestOptionalManagerAuthorization("INVENTORY_INWARD");
-            if (grant === null) return;
-            try {
-                const authorized = await window.electronAPI.stockInwardEnter(grant);
-                if (authorized) await window.openStockInwardPage?.();
-            } catch (error) {
-                alert(error.message || "Stock Inward access could not be opened.");
-            }
-
-        };
-
-    }
-
-
-    if (stockOutwardV21Btn) {
-        stockOutwardV21Btn.onclick = async () => {
-            const grant = await window.requestOptionalManagerAuthorization("INVENTORY_OUTWARD");
-            if (grant === null) return;
-            try {
-                await window.openStockOutwardPage?.(grant);
-            } catch (error) {
-                alert(error.message || "Stock Outward could not be opened.");
-            }
-        };
-    }
+    if (stockInwardBtn) stockInwardBtn.onclick = () => openInventoryStockInward();
+    if (stockOutwardV21Btn) stockOutwardV21Btn.onclick = () => openInventoryStockOutward();
 
 
     /* CLOSE / CANCEL MODAL */

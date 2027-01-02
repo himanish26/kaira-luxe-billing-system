@@ -66,6 +66,7 @@ async function child(tempRoot) {
     assert(productColumns.some(column => column.name === "variable_value" && column.notnull === 1 && String(column.dflt_value) === "0"));
     assert(billItemColumns.some(column => column.name === "gross_amount"));
     const { importProducts } = require("../src/database/importProducts");
+    const { readDiscountCatalogue, saveProductDiscounts } = require("../src/database/discountManagement");
     const { getProductByBarcode } = require("../src/database/productService");
     let sequence = 0;
     const importRows = async (rows, allocations = null) => {
@@ -194,6 +195,15 @@ async function child(tempRoot) {
     assert.strictEqual(multiMrpProduct.current_stock, 3);
     assert.strictEqual(multiMrpProduct.gst_rate, 5);
     assert.strictEqual(multiMrpProduct.discount, 10);
+    await run(db, "UPDATE products SET discount = 'legacy-invalid' WHERE id = ?", [multiMrpProduct.id]);
+    const invalidDiscountProduct = (await readDiscountCatalogue(db)).find(product => product.id === multiMrpProduct.id);
+    assert.strictEqual(invalidDiscountProduct.discount, null, "malformed legacy discounts are surfaced as repairable values");
+    assert.strictEqual(await saveProductDiscounts(db.databasePath, [
+        { id: multiMrpProduct.id, currentDiscount: null, discount: 15 }
+    ], "Repair malformed legacy discount"), 1);
+    const repairedDiscount = await get(db, "SELECT discount, selling_price FROM products WHERE id = ?", [multiMrpProduct.id]);
+    assert.strictEqual(repairedDiscount.discount, 15);
+    assert.strictEqual(repairedDiscount.selling_price, 127.5);
     const multiMrpBalances = await new Promise((resolve, reject) => db.all(`
         SELECT b.mrp_paise, SUM(t.quantity) AS quantity
         FROM product_mrp_buckets b
@@ -279,6 +289,77 @@ async function child(tempRoot) {
     ]);
     assert.strictEqual(reimported.success, true);
     assert.strictEqual((await getProductByBarcode("8909900007")).business_segment, "KL");
+
+    const discountBarcode = "890-DISCOUNT";
+    const otherBarcode = "890-EXCEPTION";
+    const discountRows = [baseRow(discountBarcode, {
+        MRP: 1000, Discount: 0, "Selling Price": 1000, "Opening Stock": 5
+    }), baseRow(otherBarcode, { Discount: 0, "Selling Price": 100 })];
+    const oldWorkbook = path.join(tempRoot, "old-discounts.xlsx");
+    writeFixture(oldWorkbook, discountRows);
+    assert.strictEqual((await importProducts(oldWorkbook)).success, true);
+    const { exportInventory } = require("../src/database/inventoryExporter");
+    const { getAllProducts } = require("../src/database/productService");
+    const { previewProductDiscounts } = require("../src/database/importProducts");
+    const { saveBill } = require("../src/database/billService");
+    const before = await getProductByBarcode(discountBarcode);
+    const exception = await getProductByBarcode(otherBarcode);
+    assert((await readDiscountCatalogue(db)).some(product => product.id === before.id && product.supplier === "Test Supplier"));
+    await assert.rejects(saveProductDiscounts(db.databasePath, [
+        { id: before.id, currentDiscount: 0, discount: 15 },
+        { id: exception.id, currentDiscount: 10, discount: 15 }
+    ], "Stale batch test"), /changed since the preview/);
+    assert.strictEqual((await getProductByBarcode(discountBarcode)).discount, 0, "stale batch rolls back previous rows");
+    assert.strictEqual(await saveProductDiscounts(db.databasePath, [
+        { id: before.id, currentDiscount: 0, discount: 15 }
+    ], "Brand offer with exception"), 1);
+    assert.strictEqual((await getProductByBarcode(otherBarcode)).discount, 0, "excluded product retains its discount");
+    const changed = await getProductByBarcode(discountBarcode);
+    assert.strictEqual(changed.discount, 15, "barcode lookup sees the current product discount");
+    assert.strictEqual(changed.selling_price, 850);
+    assert.strictEqual(changed.current_stock, before.current_stock, "discount changes do not alter stock");
+
+    const activity = await get(db, "SELECT user_name, details, change_data FROM activities WHERE action = 'PRODUCT_DISCOUNT_UPDATED' AND details LIKE '%Brand offer with exception%'");
+    assert.strictEqual(activity.user_name, "ADMINISTRATOR");
+    assert.match(activity.details, /Brand offer with exception/);
+    assert.deepStrictEqual(JSON.parse(activity.change_data).changes[0], {
+        field: "discount", label: "Product discount", old: "0%", new: "15%"
+    });
+
+    const inventoryFile = path.join(tempRoot, "current-inventory.xlsx");
+    await exportInventory(await getAllProducts(), inventoryFile);
+    const inventoryRows = XLSX.utils.sheet_to_json(XLSX.readFile(inventoryFile).Sheets.Inventory);
+    const inventoryLine = inventoryRows.find(product => product.Barcode === discountBarcode);
+    assert.strictEqual(inventoryLine.Discount, 15);
+    assert.strictEqual(inventoryLine["Selling Price"], 850);
+
+    const bucket = await get(db, "SELECT id FROM product_mrp_buckets WHERE product_id=?", [before.id]);
+    await saveBill({
+        bill_no: "DISC-VERIFY", bill_time: "10:00:00 AM", customer_name: "", customer_mobile: "",
+        cash_amount: 850, upi_amount: 0, card_amount: 0, gift_voucher_amount: 0,
+        items: [{ barcode: discountBarcode, mrp_bucket_id: bucket.id, qty: 1, gross_amount: 1000, discount: 0 }]
+    });
+    assert.strictEqual((await get(db, "SELECT discount_percent FROM bill_items WHERE bill_no = 'DISC-VERIFY'")).discount_percent, 15,
+        "the save path uses the database discount even if the renderer submits 0%");
+
+    const conflicts = await previewProductDiscounts(oldWorkbook);
+    assert.deepStrictEqual(conflicts.map(({ barcode, currentDiscount, excelDiscount }) => [barcode, currentDiscount, excelDiscount]),
+        [[discountBarcode, 15, 0]]);
+    assert.strictEqual((await importProducts(oldWorkbook)).success, true);
+    assert.strictEqual((await getProductByBarcode(discountBarcode)).selling_price, 850);
+    assert.strictEqual((await getProductByBarcode(discountBarcode)).discount, 15, "unapproved workbook keeps the current discount");
+    await saveProductDiscounts(db.databasePath, [{ id: before.id, currentDiscount: 15, discount: 20 }], "Newer approved offer");
+    const staleWorkbook = path.join(tempRoot, "stale-discounts.xlsx");
+    writeFixture(staleWorkbook, [baseRow(otherBarcode, { "Product Name": "Do not update" }), discountRows[0]]);
+    await assert.rejects(importProducts(staleWorkbook, new Map([[discountBarcode, conflicts[0]]])),
+        /discount for .* changed after preview/);
+    assert.strictEqual((await getProductByBarcode(otherBarcode)).product_name, exception.product_name);
+    assert.strictEqual((await getProductByBarcode(discountBarcode)).discount, 20);
+    const freshConflicts = await previewProductDiscounts(oldWorkbook);
+    assert.strictEqual((await importProducts(oldWorkbook, new Map([[discountBarcode, freshConflicts[0]]]))).success, true);
+    assert.strictEqual((await getProductByBarcode(discountBarcode)).discount, 0, "the explicitly selected Excel rate can replace the live rate");
+    assert.strictEqual((await get(db, "SELECT discount_percent FROM bill_items WHERE bill_no = 'DISC-VERIFY'")).discount_percent, 15,
+        "later changes do not alter a saved bill");
 
     console.log(JSON.stringify({
         result: "PASS",

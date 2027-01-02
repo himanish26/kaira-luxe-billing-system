@@ -638,8 +638,8 @@ async function v5MovementTables(db) {
         const appHtml = fs.readFileSync(path.join(__dirname,"../src/renderer/index.html"),"utf8");
         assert.match(appHtml,/id="settingsPageBackBtn"[\s\S]*?class="back-btn"/,"Stock Inward reuses the existing global KLBS page Back control");
         assert.match(ui,/globalBack\.textContent = "← BACK"[\s\S]*?globalBack\.onclick = \(\) => pageMode === "home" \? leavePage\(\) : returnToHome\(\)/,"the canonical Back control keeps one-level Home/Active destinations");
-        assert.match(ui,/returnDestination = options\?\.returnTo === "exportData" \? "exportData" : "inventory"/,"Stock Inward records which business page opened it");
-        assert.match(ui,/if \(returnDestination === "exportData"\) showExportDataPage\(\);\s*else showInventory\(\)/,"Stock Inward exit returns to the originating Import & Export or Inventory page");
+        assert.match(ui,/returnDestination = options\?\.returnTo \|\| "inventory"/,"Stock Inward records which page opened it");
+        assert.match(ui,/if \(returnDestination === "workspace"\) showInventoryWorkspace\(\);\s*else if \(returnDestination === "exportData"\) showExportDataPage\(\);\s*else showInventory\(\)/,"Stock Inward returns to its originating page");
         assert.match(fs.readFileSync(path.join(__dirname,"../src/renderer/modules/system/exportData.js"),"utf8"),/convertSupplierInvoice\(\{ supplierId, supplierContext, sourceName: selectedFile\.name, sourceBytes \}\)/,"Supplier Invoice Converter creates a workbook without starting Stock Inward");
         assert.doesNotMatch(ui,/stockInwardBack|si-back-btn/,"no Stock-Inward-specific Back button or style is introduced");
         assert.match(ui,/el\("siPageTitle"\)\.textContent = activeIsNew \? "NEW STOCK INWARD" : readOnly \? "STOCK INWARD DETAILS" : "EDIT STOCK INWARD"/,"each document render preserves its lifecycle-specific Stock Inward heading");

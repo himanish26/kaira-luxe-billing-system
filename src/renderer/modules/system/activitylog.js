@@ -13,6 +13,7 @@ const ACTIVITY_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug",
 const ACTIVITY_PAGE_SIZE = 100;
 let activityPage = 1;
 let activityKeyword = "";
+let hideRoutineActivity = true;
 let activityTotalCount = 0;
 let activityTotalPages = 1;
 let activityRequestId = 0;
@@ -86,9 +87,10 @@ async function loadActivityPage() {
     const result = await window.electronAPI.getActivities({
         page: activityPage,
         pageSize: ACTIVITY_PAGE_SIZE,
-        keyword: activityKeyword
+        keyword: activityKeyword,
+        hideRoutine: hideRoutineActivity
     });
-    if (requestId !== activityRequestId) return;
+    if (requestId !== activityRequestId || !document.getElementById("activityTableBody")) return;
     activityPage = result.page;
     activityTotalCount = result.totalCount;
     activityTotalPages = result.totalPages;
@@ -125,6 +127,7 @@ if (typeof module !== "undefined") module.exports = {
 async function showActivityLogPage() {
     activityPage = 1;
     activityKeyword = "";
+    hideRoutineActivity = true;
 
     renderSettingsPage({
         title: "ACTIVITY LOG",
@@ -136,9 +139,27 @@ async function showActivityLogPage() {
             <div class="activity-toolbar">
                 <div class="activity-search">
                     <input id="activitySearch" type="text"
-                        placeholder="🔍 Search by category..." />
+                        placeholder="🔍 Search by category..." aria-label="Search by category" />
                 </div>
+                <label class="activity-routine-filter">
+                    <input id="activityHideRoutine" type="checkbox" role="switch" checked>
+                    Hide routine events
+                </label>
+                <button id="activityOpenArchive" class="klbs-primary-btn" type="button">Archive older entries</button>
             </div>
+            <dialog id="activityArchiveDialog" aria-labelledby="activityArchiveTitle">
+                <form id="activityArchiveForm">
+                    <h2 id="activityArchiveTitle">Archive older entries</h2>
+                    <p>Entries before the selected date (India time) are saved to Excel and hidden from the active Activity Log. The count includes routine events.</p>
+                    <label for="activityArchiveCutoff">Archive entries before</label>
+                    <input id="activityArchiveCutoff" type="date" required>
+                    <p id="activityArchivePreview" role="status">Choose a cutoff date to preview the count.</p>
+                    <div class="activity-archive-actions">
+                        <button id="activityCancelArchive" class="klbs-cancel-btn" type="button">Cancel</button>
+                        <button id="activityConfirmArchive" class="klbs-primary-btn" type="submit" disabled>Export &amp; Archive</button>
+                    </div>
+                </form>
+            </dialog>
             <div class="activity-table-container">
                 <table id="activityTable">
                     <thead><tr>
@@ -170,7 +191,12 @@ async function showActivityLogPage() {
         `
     });
 
-    await loadActivityPage();
+    wireActivityArchive();
+    document.getElementById("activityHideRoutine").addEventListener("change", event => {
+        hideRoutineActivity = event.target.checked;
+        activityPage = 1;
+        loadActivityPage();
+    });
 
     document.getElementById("exportActivityBtn").addEventListener("click", async () => {
         const grant = await requestAdminAuthorization("ACTIVITY_EXPORT");
@@ -210,4 +236,77 @@ async function showActivityLogPage() {
             handleActivityPageJump();
         }
     });
+
+    await loadActivityPage();
+}
+
+function wireActivityArchive() {
+    const open = document.getElementById("activityOpenArchive");
+    const dialog = document.getElementById("activityArchiveDialog");
+    const input = document.getElementById("activityArchiveCutoff");
+    const status = document.getElementById("activityArchivePreview");
+    const confirm = document.getElementById("activityConfirmArchive");
+    const form = document.getElementById("activityArchiveForm");
+    let preview;
+    let requestId = 0;
+
+    async function refreshPreview() {
+        const currentRequest = ++requestId;
+        const cutoff = input.value;
+        preview = null;
+        confirm.disabled = true;
+        status.textContent = cutoff ? "Counting entries…" : "Choose a cutoff date to preview the count.";
+        if (!cutoff) return;
+        try {
+            const result = await window.electronAPI.previewActivityArchive(cutoff);
+            if (currentRequest !== requestId || !dialog.open) return;
+            if (!result.success) throw new Error(result.message);
+            preview = { cutoff, count: result.count };
+            const count = result.count.toLocaleString("en-IN");
+            status.textContent = result.count ? `${count} ${result.count === 1 ? "entry matches" : "entries match"} this cutoff.`
+                : "No entries match this cutoff.";
+            confirm.disabled = !result.count;
+        } catch (error) {
+            if (currentRequest === requestId && dialog.open) status.textContent = error.message;
+        }
+    }
+
+    open.onclick = () => {
+        dialog.showModal();
+        refreshPreview();
+    };
+    input.oninput = refreshPreview;
+    document.getElementById("activityCancelArchive").onclick = () => dialog.close();
+
+    form.onsubmit = async event => {
+        event.preventDefault();
+        if (open.disabled || !preview?.count || preview.cutoff !== input.value) return;
+        const { cutoff, count } = preview;
+        open.disabled = true;
+        dialog.close();
+        try {
+            const grant = await requestAdminAuthorization("ACTIVITY_ARCHIVE");
+            if (!grant) return;
+            const result = await window.electronAPI.archiveActivities(grant, cutoff, count);
+            if (result.cancelled) return;
+            if (!result.success) throw new Error(result.message);
+            if (open.isConnected) {
+                activityPage = 1;
+                await loadActivityPage();
+            }
+            await window.electronAPI.showMessageBox({
+                type: "info",
+                title: "Activity Log Archived",
+                message: `${result.archivedCount.toLocaleString("en-IN")} entries archived to ${result.fileName}.`
+            });
+        } catch (error) {
+            await window.electronAPI.showMessageBox({
+                type: "error",
+                title: "Activity Archive Failed",
+                message: error.message
+            });
+        } finally {
+            open.disabled = false;
+        }
+    };
 }

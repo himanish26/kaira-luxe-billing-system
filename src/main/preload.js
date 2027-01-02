@@ -65,11 +65,16 @@ contextBridge.exposeInMainWorld(
         selectExcelFile: () =>
             ipcRenderer.invoke("select-excel-file"),
 
-        importProducts: (filePath, grant) =>
+        previewProductDiscounts: filePath => ipcRenderer.invoke("preview-product-discounts", filePath),
+        listProductDiscounts: () => ipcRenderer.invoke("discount-management:list"),
+        saveProductDiscounts: (grant, entries, reason) => ipcRenderer.invoke("discount-management:save", grant, entries, reason),
+
+        importProducts: (filePath, grant, approvedBarcodes) =>
             ipcRenderer.invoke(
                 "import-products",
                 filePath,
-                grant
+                grant,
+                approvedBarcodes
             ),
 
         getProduct: (barcode) =>
@@ -554,11 +559,8 @@ getBackupHistory: () =>
         grant
     ),
 
-    archiveActivities: (grant) =>
-    ipcRenderer.invoke(
-        "activity:archive",
-        grant
-    ),
+    previewActivityArchive: cutoff => ipcRenderer.invoke("activity:archive-preview", cutoff),
+    archiveActivities: (grant, cutoff, count) => ipcRenderer.invoke("activity:archive", grant, cutoff, count),
 
 selectBackupFolder: () =>
     ipcRenderer.invoke(

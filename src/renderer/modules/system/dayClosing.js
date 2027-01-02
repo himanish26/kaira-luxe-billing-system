@@ -198,8 +198,8 @@ async function showDayClosingPage() {
         title: "DAY CLOSING",
         icon: "🌙",
         subtitle: "Accounting close and settlement reconciliation",
-        backText: "← System",
-        backAction: showSystemPage,
+        backText: "← Business",
+        backAction: showBusinessWorkspace,
         content: `
             <div class="day-closing-container">
 

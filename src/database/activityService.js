@@ -209,12 +209,14 @@ async function getActivityPage(options = {}) {
         : 100;
     const keyword = String(options.keyword || "").trim().toLowerCase();
     const categoryTerm = keyword.replace(/[\\%_]/g, "\\$&");
-    const searchSql = keyword
-        ? "WHERE LOWER(category) LIKE ? ESCAPE '\\'"
-        : "";
-    const searchParams = keyword
-        ? [`%${categoryTerm}%`]
-        : [];
+    const filters = ["archived_at IS NULL"];
+    if (keyword) filters.push("LOWER(category) LIKE ? ESCAPE '\\'");
+    if (options.hideRoutine === true) {
+        filters.push(`NOT (COALESCE(UPPER(status), '') = 'SUCCESS' AND
+            COALESCE(UPPER(action), '') IN ('APPLICATION_STARTED', 'APPLICATION_CLOSED', 'AUTOMATIC_BACKUP_CREATED'))`);
+    }
+    const searchSql = `WHERE ${filters.join(" AND ")}`;
+    const searchParams = keyword ? [`%${categoryTerm}%`] : [];
 
     const countRow = await new Promise((resolve, reject) => {
         db.get(
@@ -248,31 +250,77 @@ async function getActivityPage(options = {}) {
 
 }
 
-async function archiveActivities(expectedCount) {
+const archiveWhere = "archived_at IS NULL AND date(created_at, '+05:30') < ?";
+
+function activityArchiveCutoff(cutoff) {
+    if (typeof cutoff !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(cutoff)) {
+        throw new Error("Enter a cutoff date.");
+    }
+    const date = new Date(`${cutoff}T00:00:00Z`);
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== cutoff ||
+        cutoff > getActivityTimestamp().created_at.slice(0, 10)) {
+        throw new Error("Enter a valid cutoff date no later than today.");
+    }
+    return cutoff;
+}
+
+function previewActivityArchive(cutoff) {
+    const date = activityArchiveCutoff(cutoff);
+    return new Promise((resolve, reject) => {
+        db.get(`SELECT COUNT(*) AS count FROM activities WHERE ${archiveWhere}`, [date],
+            (error, row) => error ? reject(error) : resolve(row.count));
+    });
+}
+
+function readActivityArchiveRows(cutoff, database = db) {
+    const date = activityArchiveCutoff(cutoff);
+    return new Promise((resolve, reject) => {
+        database.all(`SELECT * FROM activities WHERE ${archiveWhere} ORDER BY id DESC`, [date],
+            (error, rows) => error ? reject(error) : resolve(rows));
+    });
+}
+
+async function archiveActivities(cutoff, exportedRows, fileName) {
+    const date = activityArchiveCutoff(cutoff);
+    if (!Array.isArray(exportedRows) || !exportedRows.length) throw new Error("There are no exported entries to archive.");
+    const sqlite3 = require("sqlite3");
+    const database = await new Promise((resolve, reject) => {
+        const connection = new sqlite3.Database(db.databasePath, sqlite3.OPEN_READWRITE,
+            error => error ? reject(error) : resolve(connection));
+    });
+    database.configure("busyTimeout", 5000);
     const run = (sql, params = []) => new Promise((resolve, reject) => {
-        db.run(sql, params, function(error) {
-            error ? reject(error) : resolve({ changes: this.changes });
+        database.run(sql, params, function(error) {
+            if (error) reject(error);
+            else resolve(this.changes);
         });
     });
-    const get = sql => new Promise((resolve, reject) => {
-        db.get(sql, [], (error, row) => error ? reject(error) : resolve(row));
-    });
-    let started = false;
     try {
-        await run("BEGIN IMMEDIATE TRANSACTION");
-        started = true;
-        const row = await get("SELECT COUNT(*) AS count FROM activities");
-        if (Number(row.count) !== Number(expectedCount)) {
-            throw new Error("Activity Log changed during archive export. Please retry.");
+        await run("BEGIN IMMEDIATE");
+        try {
+            const currentRows = await readActivityArchiveRows(date, database);
+            if (JSON.stringify(currentRows) !== JSON.stringify(exportedRows)) {
+                throw new Error("The matching entries changed during export. Review the archive again.");
+            }
+            const archived = await run(`UPDATE activities SET archived_at = ? WHERE ${archiveWhere}`,
+                [getActivityTimestamp().created_at, date]);
+            await appendActivityInTransaction(database, {
+                category: "ACTIVITY",
+                action: "ACTIVITY_LOG_ARCHIVED",
+                details: `Archived ${archived} entries before ${date} to ${fileName}.`,
+                user_name: "ADMINISTRATOR",
+                status: "SUCCESS",
+                entity_type: "ACTIVITY_LOG",
+                reference_no: fileName
+            });
+            await run("COMMIT");
+            return { success: true, archived };
+        } catch (error) {
+            await run("ROLLBACK").catch(() => {});
+            throw error;
         }
-        const deletion = await run("DELETE FROM activities");
-        await run("COMMIT");
-        started = false;
-        return { success: true, deleted: deletion.changes };
-    }
-    catch (error) {
-        if (started) await run("ROLLBACK").catch(() => {});
-        throw error;
+    } finally {
+        await new Promise((resolve, reject) => database.close(error => error ? reject(error) : resolve()));
     }
 }
 
@@ -282,6 +330,8 @@ module.exports = {
     searchActivities,
     getActivityPage,
     archiveActivities,
+    previewActivityArchive,
+    readActivityArchiveRows,
     normalizeActivity,
     appendActivityInTransaction,
     serializeChangeData,

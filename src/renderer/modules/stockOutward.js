@@ -111,7 +111,8 @@
         button.title=valid?"Review this Stock Outward":"Enter the current business date, select a reason, scan a valid in-stock product, and enter valid quantities before review.";
     }
     function setPageTitle(value){const title=el("soPageTitle");if(title)title.textContent=value;}
-    async function enter(grant){
+    let returnToInventoryWorkspace = false;
+    async function enter(grant, options = {}){
         if(active)return;
         previousFocus=document.activeElement;
         const back=el("settingsPageBackBtn");
@@ -119,6 +120,7 @@
         if(!await api().stockOutwardEnter(grant))throw new Error("Manager authorization is required to open Stock Outward.");
         navigationPending=false;contextPending=false;lineUpdatePending=0;
         active=true;
+        returnToInventoryWorkspace = options?.returnTo === "workspace";
         el("settingsScreen").style.display="none";el("settingsPage").style.display="block";
         back.hidden=false;back.textContent="← BACK";back.parentElement.classList.add("so-page-topbar","management-pnl-topbar");
         back.insertAdjacentHTML("afterend",'<h1 id="soPageTitle">STOCK OUTWARD</h1>');
@@ -396,9 +398,10 @@
         active=false;documentData=null;readOnly=false;reviewOpen=false;dirty=false;contextReady=false;activeIsNew=false;
         if(escHandler)document.removeEventListener("keydown",escHandler,true);escHandler=null;
         try{await api().stockOutwardExit();}catch(error){console.error("Stock Outward workspace exit failed",error);}
-        window.showInventory();
         const back=el("settingsPageBackBtn");back.hidden=previousBackHidden;back.textContent=previousBackText;back.onclick=previousBackOnclick;el("soPageTitle")?.remove();back.parentElement.className=previousTopbarClass;
-        requestAnimationFrame(()=>document.getElementById("stockOutwardV21Btn")?.focus());
+        if (returnToInventoryWorkspace) showInventoryWorkspace();
+        else window.showInventory();
+        requestAnimationFrame(()=>document.getElementById(returnToInventoryWorkspace ? "inventoryStockOutwardBtn" : "stockOutwardV21Btn")?.focus());
     }
     window.openStockOutwardPage=enter;
 })();

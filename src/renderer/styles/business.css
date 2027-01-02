@@ -34,8 +34,6 @@
     gap: 30px;
 }
 
-#businessScreen .business-workspace-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-
 .business-workspace-card {
     display: flex;
     min-height: 300px;
@@ -414,8 +412,7 @@
 }
 
 @media (max-width: 850px) {
-    .business-workspace-grid,
-    #businessScreen .business-workspace-grid {
+    .business-workspace-grid {
         grid-template-columns: 1fr;
     }
 
