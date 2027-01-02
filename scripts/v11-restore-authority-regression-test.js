@@ -10,6 +10,7 @@ const renderer = read("src/renderer/modules/system/restore.js");
 const database = read("src/database/database.js");
 const databasePath = read("src/database/databasePath.js");
 const backup = read("src/services/backupService.js");
+const schemaVersion = read("src/database/schemaVersion.js");
 
 assert(
     backup.includes("liveDatabase = getAuthoritativeDatabasePath()"),
@@ -24,8 +25,23 @@ assert(
     "restore must copy the staged database to an authoritative-path temporary file"
 );
 assert(
-    backup.includes("fs.renameSync(authoritativeTemporary, liveDatabase)"),
-    "restore must establish the restored database at the authoritative path"
+    backup.includes("await renameWithLockRetry(authoritativeTemporary, liveDatabase)"),
+    "restore must establish the restored database at the authoritative path with bounded Windows lock retries"
+);
+assert(
+    backup.includes('entry.entryName === "Database/billing.db"') &&
+    backup.includes("encrypted: false") &&
+    backup.includes("if (backupEncryption && backupEncryption.isEncryptedBackup(zipPath))"),
+    "restore must continue accepting legacy unencrypted KLBS backups alongside encrypted backups"
+);
+assert(
+    schemaVersion.includes("if (version !== null && version > currentVersion)"),
+    "restore must accept older database schema versions and reject only databases newer than this KLBS release"
+);
+assert(
+    backup.includes("await resolveSafePreSwapRecovery(liveDatabase, recoveryDatabase)") &&
+    backup.includes("if (liveDatabase && recoveryDatabase && state && databaseClosed && fs.existsSync(recoveryDatabase))"),
+    "a rejected retry must not rerun recovery, and a verified pre-swap failure must be safely resolved"
 );
 assert(
     main.includes('"--restore-completed"') &&
